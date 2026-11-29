@@ -95,7 +95,7 @@ Sentry es un destino externo y no forma parte de este Compose local. Configura l
 
 ## Requisitos de producción
 
-Los Compose raíz son exclusivamente para desarrollo. La topología productiva se mantiene aparte bajo `infra/production/`; cada archivo Compose se ejecuta únicamente en la VM que posee sus servicios. Ningún contenedor de aplicación ni frontend se agrega a esos archivos.
+Los Compose raíz son exclusivamente para desarrollo. La infraestructura de staging y producción (PostgreSQL primario/réplica, Redis, NATS y observabilidad) la despliega y opera pay-core fuera de este repositorio; este repositorio solo documenta el contrato de conexión en [`CONNECT-SERVICE.md`](CONNECT-SERVICE.md). Ningún contenedor de aplicación ni frontend se agrega a esos archivos.
 
 | Componente | VM / IP privada | Puertos privados previstos |
 |---|---|---|
@@ -124,33 +124,6 @@ La matriz de integración de esta configuración productiva es:
 | Cambios visibles/realtime | Esta topología no escribe ni cambia estados de negocio; no añade Outbox, eventos, rutas, cursor, WebSocket ni invalidaciones TanStack Query. | N/A: no se introduce un cambio de estado persistido ni un contrato realtime. |
 | Secretos/operación | Cada VM recibe un `.env` local con modo `0600`; claves y configuración sensible se montan desde rutas externas no versionadas. | Rotación, backups, restauración, firewall y pruebas de reinicio quedan a cargo del operador y no se ejecutan desde este repositorio. |
 
-### PostgreSQL de staging
-
-`infra/staging/postgres/` es una configuración separada para staging y **desactiva TLS expresamente**. No reutiliza ni debilita los archivos de `infra/production/postgres/`, donde TLS y autenticación por certificado siguen siendo obligatorios. PostgreSQL publica solo en `192.0.2.142`, exige SCRAM y acepta conexiones únicamente desde la VM de aplicaciones `192.0.2.70` y la propia VM para el exporter. El exporter usa red host y enlaza su listener a `192.0.2.142:9187`, de modo que UFW aplica su política de entrada. No publiques estos puertos en una interfaz pública o Tailscale.
-
-El `.env` de staging debe estar fuera de Git y con permisos `0600`; `POSTGRES_EXPORTER_PASSWORD` debe ser aleatorio y `POSTGRES_PASSWORD_FILE` debe apuntar a un archivo de contraseña bootstrap protegido. La clave bootstrap no se reutiliza como identidad de aplicación. La primera inicialización crea el rol de métricas `postgres_exporter`; los scripts de `docker-entrypoint-initdb.d` no se vuelven a ejecutar sobre un volumen ya inicializado. Antes de ejecutar `up`, valida el Compose y comprueba que la VM tenga espacio y memoria suficientes:
-
-```bash
-docker compose --env-file .env -f compose.yaml config --quiet
-docker compose --env-file .env -f compose.yaml up -d --wait
-```
-
-Este despliegue no incluye TLS, alta disponibilidad ni una política de backup/restauración; es solo para staging y no debe declararse preparado para producción.
-
-### Redis de staging
-
-`infra/staging/redis/` es independiente de `infra/production/redis/`. Desactiva TLS solo para staging, requiere ACL con credenciales aleatorias y enlaza Redis y el exporter a `192.0.2.65`; UFW limita ambos puertos a la VM de aplicaciones `192.0.2.70`. No se publican listeners en Tailscale ni en interfaces públicas. El usuario de aplicación puede operar claves y Pub/Sub, pero no ejecutar comandos administrativos o destructivos; healthcheck y exporter tienen identidades separadas. AOF habilitado, `noeviction`, memoria Redis limitada a 512 MiB y límites de proceso ajustados a la VM de staging de 1 vCPU/1.9 GiB.
-
-Al desplegar, genera en la VM las contraseñas de aplicación, healthcheck y exporter, crea `users.acl` desde esas credenciales, y guarda cada secreto bajo `/etc/payvia/staging/redis/` con acceso restringido. El archivo de contraseña del exporter es un JSON que mapea `redis://payvia_exporter@192.0.2.65:6379` a su contraseña, según el formato del exporter oficial. No copies el `.env.example` como configuración ni publiques las credenciales en logs o chat. `REDIS_ACL_FILE` debe ser legible por el UID 999 del contenedor Redis; el directorio que contiene secretos en el host debe seguir inaccesible a usuarios no autorizados. Reiniciar o recrear el servicio no debe borrar el volumen AOF de este nuevo despliegue.
-
-El staging no cifra el tráfico Redis: úsalo exclusivamente por la red privada aislada, con el firewall restringido. No es una configuración apta para producción. La configuración productiva en `infra/production/redis/` continúa requiriendo TLS/mTLS y no se modifica con esta variante.
-
-### NATS de staging
-
-`infra/staging/nats/` es independiente de `infra/production/nats/`: desactiva TLS solo para staging, pero conserva autenticación NATS por credenciales separadas para plataforma y pasarelas. NATS y su exporter usan la red del host para que UFW filtre los puertos de forma efectiva: el firewall permite `4222` y `7777` únicamente desde `192.0.2.70`; el endpoint de monitoreo `8222` solo escucha en loopback. JetStream persiste en su volumen propio con límites iniciales de 256 MiB en memoria y 4 GiB en disco, ajustados a la VM de staging de 2 vCPU/3.7 GiB. El despliegue actual está saludable en `192.0.2.97`; se verificó la autenticación y publicación permitida desde `192.0.2.70`, el rechazo de permisos no autorizados y el scrape del exporter. JetStream está habilitado, pero aún no contiene streams ni consumidores; la aplicación de plataforma debe provisionarlos. La purga o recreación del volumen elimina mensajes retenidos.
-
-El archivo de autorización es un secreto de despliegue fuera del repositorio en `/etc/payvia/staging/nats/authorization.conf`, montado como Docker secret y con contraseñas almacenadas como hashes bcrypt. Las contraseñas aleatorias de cliente están en `/etc/payvia/staging/nats/platform.password` y `/etc/payvia/staging/nats/gateway.password`, ambas con modo `0600`; no se muestran ni se guardan en Git. `platform` publica eventos de `payvia.platform.events.v1.>` y puede administrar JetStream; `gateway` publica solo eventos de pagos/reconciliación, consume la solicitud de reconciliación y tiene acceso limitado a la información/consumidores del stream de plataforma. Ambos reciben únicamente los permisos de inbox y ACK requeridos. Las credenciales aún no se han provisionado en la VM de aplicaciones ni configurado en los procesos; hacerlo por un canal seguro es requisito antes de conectar esos procesos. No habilites usuarios anónimos ni abras `8222`. No es una configuración apta para producción: `infra/production/nats/` conserva mTLS y `verify_and_map`.
-
 ### Gestión de secretos
 
 Los componentes obtienen secretos desde el gestor aprobado por el entorno. La configuración y operación del gestor de secretos queda fuera del alcance de esta guía.
@@ -176,7 +149,7 @@ Las pruebas criptográficas de aceptación se deben ejecutar en infraestructura 
 
 PostgreSQL fija `ssl_min_protocol_version=TLSv1.2` y `ssl_max_protocol_version=TLSv1.3`; Redis permite únicamente `TLSv1.2 TLSv1.3`; NATS fija `min_version: "1.2"` y su runtime Go negocia la versión más alta compatible, TLS 1.3. Los clientes Rust usan Rustls/OpenSSL con TLS 1.3 preferido y TLS 1.2 como único fallback permitido por esta política. No se habilita modo TLS inseguro ni se omite validación de CA, vigencia o nombre/IP SAN. URLs PostgreSQL usan `sslmode=verify-full`, Redis usa `rediss://`, y los clientes NATS reciben CA y certificado/clave de cliente. La feature Redis habilitada excluye expresamente `tls-rustls-insecure`.
 
-Usa una CA privada con emisión separada para servidor y clientes, EKU/SAN correctos, claves privadas restringidas al proceso, inventario de expiración y renovación anticipada. Los certificados servidor PostgreSQL deben incluir `192.0.2.142` y `postgres`; Redis debe incluir `192.0.2.65` y `redis`; NATS debe incluir `192.0.2.97`. Emite certificados cliente separados para el rol runtime y migración de plataforma, y para plataforma y pasarela en NATS; configura CN/mapping de PostgreSQL si se usa `clientcert=verify-full`. Las rutas de TLS de los servidores se montan como directorios de solo lectura para que la rotación atómica de archivos sea visible dentro del contenedor. Renueva con un periodo de solapamiento: instala el nuevo certificado y cadena, valida la cadena/SAN y la clave antes de aplicarlo, conserva la CA anterior durante la transición, y retírala solo después de comprobar que ya no hay consumidores con certificados anteriores.
+Reutiliza la CA step-ca compartida y ya operativa; no instales una segunda CA ni crees AWS Private CA. Cada identidad propia de Ruta-pay debe tener su propio CSR, clave privada local y certificado, emitido por el flujo de step-ca existente. No reutilices claves, certificados cliente ni credenciales de servicio de otros sistemas. Los certificados servidor PostgreSQL deben incluir `192.0.2.142` y `postgres`; Redis debe incluir `192.0.2.65` y `redis`; NATS debe incluir `192.0.2.97`. Emite certificados cliente separados para los procesos de plataforma, pasarela, migración y exporters; configura CN/mapping de PostgreSQL si se usa `clientcert=verify-full`. Las rutas de TLS de los servidores se montan como directorios de solo lectura para que la rotación atómica de archivos sea visible dentro del contenedor. Renueva con un periodo de solapamiento: instala el nuevo certificado y cadena, valida la cadena/SAN y la clave antes de aplicarlo, conserva la CA anterior durante la transición, y retírala solo después de comprobar que ya no hay consumidores con certificados anteriores.
 
 - PostgreSQL lee certificado, clave y CA al iniciar y al recargar configuración; `pg_ctl reload`/SIGHUP actualiza nuevas conexiones sin cerrar las existentes.
 - Redis permite actualizar `tls-cert-file` y `tls-key-file` con `CONFIG SET`; instala el par nuevo bajo nombres versionados en el directorio montado, aplica esos paths con `CONFIG SET` y sincroniza `redis.conf` para el próximo arranque. Los clientes conectados conservan su sesión TLS; las conexiones nuevas validan y negocian con el certificado actualizado.
@@ -192,7 +165,14 @@ La configuración de producción de observabilidad reutiliza las configuraciones
 
 Los frontends se compilan y despliegan separadamente. Sus `.env.example` actuales configuran únicamente proxy de desarrollo; en producción el navegador usa el dominio HTTPS y Nginx enruta a los backends en `.70`. No se incluyen credenciales ni endpoints privados de datos en bundles frontend.
 
-La configuración del Vault compartido y sus procedimientos de operación están en [infra/production/vault/README.md](./production/vault/README.md).
+Ruta-pay consume la CA step-ca compartida y el patrón existente de IAM Roles Anywhere para VMs
+externas a AWS. La CA y su operación se mantienen fuera de este repositorio. Ruta-pay crea y
+mantiene sus propios roles/perfiles IAM, permisos, referencias de Secrets Manager/Parameter Store
+y certificados por servicio. Para EC2, los certificados mTLS siguen siendo propios de cada workload;
+la identidad AWS usa el mecanismo asignado a esa instancia y cuenta, sin access keys permanentes.
+La emisión y renovación de certificados de PostgreSQL, Redis, NATS y los backends siguen el flujo
+operativo existente de step-ca y se verifican en el entorno propietario antes de habilitar cada
+integración.
 
 ## Límites actuales
 

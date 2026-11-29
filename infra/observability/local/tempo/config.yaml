@@ -1,0 +1,95 @@
+multitenancy_enabled: false
+
+server:
+  http_listen_port: 3200
+  grpc_listen_port: 9097
+  log_level: info
+  log_format: json
+
+memberlist:
+  bind_port: 7946
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4327
+        http:
+          endpoint: 0.0.0.0:4328
+
+live_store:
+  wal:
+    path: /var/tempo/live-store/traces
+  shutdown_marker_dir: /var/tempo/live-store/shutdown-marker
+  partition_ring:
+    kvstore:
+      store: inmemory
+
+backend_scheduler:
+  local_work_path: /var/tempo/scheduler
+  job_timeout: 30s
+  provider:
+    compaction:
+      compaction:
+        block_retention: 72h
+        compaction_window: 1h
+        max_block_bytes: 1073741824
+      max_input_blocks: 4
+      min_input_blocks: 2
+
+backend_worker:
+  compaction:
+    block_retention: 72h
+    compaction_window: 1h
+    max_block_bytes: 1073741824
+
+metrics_generator:
+  ring:
+    kvstore:
+      store: inmemory
+  processor:
+    service_graphs:
+      dimensions: [http.request.method, http.response.status_code]
+      max_items: 1000
+    span_metrics:
+      dimensions: [service.name, http.request.method, http.response.status_code]
+  storage:
+    path: /var/tempo/generator/wal
+    remote_write:
+      - url: http://prometheus:9090/api/v1/write
+        send_exemplars: true
+
+querier:
+  max_concurrent_queries: 10
+  frontend_worker:
+    frontend_address: 127.0.0.1:9097
+
+query_frontend:
+  search:
+    concurrent_jobs: 100
+    target_bytes_per_job: 104857600
+  max_retries: 2
+
+overrides:
+  defaults:
+    metrics_generator:
+      processors:
+        - service-graphs
+        - span-metrics
+    ingestion:
+      max_traces_per_user: 0
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+    pool:
+      max_workers: 16
+      queue_depth: 1000
+
+usage_report:
+  reporting_enabled: false
