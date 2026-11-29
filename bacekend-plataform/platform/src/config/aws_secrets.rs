@@ -1,4 +1,4 @@
-//! Loads PostgreSQL and NATS credentials from AWS Secrets Manager at startup.
+//! Loads PostgreSQL, NATS, and Redis credentials from AWS Secrets Manager at startup.
 //!
 //! Passwords and constructed connection strings stay in memory only and are never
 //! logged or written to disk.
@@ -134,6 +134,72 @@ pub async fn load_postgres_urls(secret_id: &str) -> Result<(String, Option<Strin
     Ok((writer_url, reader_url))
 }
 
+/// Redis connection URL built in memory from AWS Secrets Manager.
+pub struct RedisConnectionInfo {
+    /// `rediss://username:password@host:port` — TLS scheme, credentials in memory only.
+    pub url: String,
+}
+
+impl fmt::Debug for RedisConnectionInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RedisConnectionInfo")
+            .field("url", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+struct RedisSecretPayload {
+    username: String,
+    password: String,
+}
+
+impl fmt::Debug for RedisSecretPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RedisSecretPayload")
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Fetches Redis ACL credentials from AWS Secrets Manager and builds a `rediss://` URL in memory.
+///
+/// Requires `REDIS_HOST` and optionally `REDIS_PORT` (defaults to 6379).
+pub async fn load_redis_credentials(secret_id: &str) -> Result<RedisConnectionInfo, ConfigError> {
+    let secret_str = fetch_secret_string(secret_id, "REDIS_SECRET_ID").await?;
+    let payload: RedisSecretPayload =
+        serde_json::from_str(&secret_str).map_err(|_| ConfigError::InvalidValue {
+            variable: "REDIS_SECRET_ID",
+        })?;
+    if payload.username.trim().is_empty() || payload.password.is_empty() {
+        return Err(ConfigError::InvalidValue {
+            variable: "REDIS_SECRET_ID",
+        });
+    }
+    let host = non_empty_env("REDIS_HOST").ok_or(ConfigError::InvalidValue {
+        variable: "REDIS_HOST",
+    })?;
+    let port = parse_port_env("REDIS_PORT")?.unwrap_or(6379);
+
+    let mut parsed =
+        url::Url::parse(&format!("rediss://{host}:{port}")).map_err(|_| ConfigError::InvalidValue {
+            variable: "REDIS_HOST",
+        })?;
+    parsed
+        .set_username(&payload.username)
+        .map_err(|()| ConfigError::InvalidValue {
+            variable: "REDIS_SECRET_ID",
+        })?;
+    parsed
+        .set_password(Some(&payload.password))
+        .map_err(|()| ConfigError::InvalidValue {
+            variable: "REDIS_SECRET_ID",
+        })?;
+
+    Ok(RedisConnectionInfo { url: parsed.into() })
+}
+
 /// Fetches the NATS ACL credentials from AWS Secrets Manager in memory.
 pub async fn load_nats_credentials(secret_id: &str) -> Result<(String, String), ConfigError> {
     let secret_str = fetch_secret_string(secret_id, "NATS_SECRET_ID").await?;
@@ -246,9 +312,9 @@ mod tests {
     #[test]
     fn builds_postgres_url_with_mtls_and_special_password_chars() {
         let tls = TlsPaths {
-            ca_bundle: "/etc/ruta-pay/credentials/ca-bundle.crt".to_owned(),
-            cert: "/etc/ruta-pay/credentials/service.crt".to_owned(),
-            key: "/etc/ruta-pay/credentials/service.key".to_owned(),
+            ca_bundle: "/etc/ensambria/credentials/app-principal/ca-bundle.crt".to_owned(),
+            cert: "/etc/ensambria/credentials/app-principal/service.crt".to_owned(),
+            key: "/etc/ensambria/credentials/app-principal/service.key".to_owned(),
         };
         let built = build_postgres_url(
             "postgres.tail4eafc5.ts.net",
@@ -270,7 +336,8 @@ mod tests {
         assert!(params.iter().any(|(k, v)| k == "sslmode" && v == "verify-full"));
         assert!(params
             .iter()
-            .any(|(k, v)| k == "sslrootcert" && v == "/etc/ruta-pay/credentials/ca-bundle.crt"));
+            .any(|(k, v)| k == "sslrootcert"
+                && v == "/etc/ensambria/credentials/app-principal/ca-bundle.crt"));
     }
 
     #[test]

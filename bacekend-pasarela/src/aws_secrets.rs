@@ -1,4 +1,4 @@
-//! Loads PostgreSQL and NATS credentials from AWS Secrets Manager at startup.
+//! Loads PostgreSQL, NATS, and Redis credentials from AWS Secrets Manager at startup.
 //!
 //! Passwords and constructed connection strings stay in memory only and are never
 //! logged or written to disk.
@@ -146,6 +146,67 @@ pub async fn load_postgres_from_env(
     Ok(Some(PostgresConnectionStrings { writer, reader }))
 }
 
+/// Redis connection string and credentials loaded from `REDIS_SECRET_ID`.
+pub struct RedisConnectionInfo {
+    /// `rediss://username:password@host:port` — TLS scheme, credentials in memory only.
+    pub url: String,
+}
+
+impl fmt::Debug for RedisConnectionInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RedisConnectionInfo")
+            .field("url", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+struct RedisSecretPayload {
+    username: String,
+    password: String,
+}
+
+impl fmt::Debug for RedisSecretPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RedisSecretPayload")
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Loads Redis credentials from `REDIS_SECRET_ID` and builds a `rediss://` URL in memory.
+///
+/// Requires `REDIS_HOST` and optionally `REDIS_PORT` (defaults to 6379).
+/// Returns `None` when `REDIS_SECRET_ID` is not configured.
+pub async fn load_redis_from_env(
+) -> Result<Option<RedisConnectionInfo>, Box<dyn std::error::Error>> {
+    let Some(secret_id) = non_empty_env("REDIS_SECRET_ID") else {
+        return Ok(None);
+    };
+    let secret_str = fetch_secret_string(&secret_id).await?;
+    let payload: RedisSecretPayload = serde_json::from_str(&secret_str)?;
+    if payload.username.trim().is_empty() || payload.password.is_empty() {
+        return Err("REDIS_SECRET_ID payload must include username and password".into());
+    }
+    let host = non_empty_env("REDIS_HOST")
+        .ok_or("REDIS_HOST is required when REDIS_SECRET_ID is configured")?;
+    let port = parse_port_env("REDIS_PORT")?.unwrap_or(6379);
+
+    // Percent-encode username and password for the URL using the `url` crate.
+    let mut parsed = url::Url::parse(&format!("rediss://{host}:{port}"))?;
+    parsed
+        .set_username(&payload.username)
+        .map_err(|()| "invalid Redis username in secret")?;
+    parsed
+        .set_password(Some(&payload.password))
+        .map_err(|()| "invalid Redis password in secret")?;
+
+    // rediss:// activates TLS in the redis crate; mTLS is configured separately on the client.
+    let url = parsed.into();
+    Ok(Some(RedisConnectionInfo { url }))
+}
+
 /// Loads NATS URL and ACL credentials from `NATS_SECRET_ID` when configured, or falls
 /// back to `GATEWAY_NATS_URL`, `GATEWAY_NATS_USER`, and `GATEWAY_NATS_PASSWORD`.
 pub async fn load_nats_from_env(
@@ -267,9 +328,9 @@ mod tests {
     #[test]
     fn builds_postgres_url_and_redacts_debug() {
         let tls = TlsPaths {
-            ca_bundle: "/etc/ruta-pay/credentials/ca-bundle.crt".to_owned(),
-            cert: "/etc/ruta-pay/credentials/service.crt".to_owned(),
-            key: "/etc/ruta-pay/credentials/service.key".to_owned(),
+            ca_bundle: "/etc/ensambria/credentials/app-principal/ca-bundle.crt".to_owned(),
+            cert: "/etc/ensambria/credentials/app-principal/service.crt".to_owned(),
+            key: "/etc/ensambria/credentials/app-principal/service.key".to_owned(),
         };
         let writer = build_postgres_url(
             "postgres.tail4eafc5.ts.net",
