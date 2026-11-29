@@ -1,0 +1,302 @@
+//! Loads PostgreSQL and NATS credentials from AWS Secrets Manager at startup.
+//!
+//! Passwords and constructed connection strings stay in memory only and are never
+//! logged or written to disk.
+
+use std::{env, fmt};
+
+use aws_config::BehaviorVersion;
+use aws_sdk_secretsmanager::Client;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct PostgresSecretPayload {
+    username: String,
+    password: String,
+    host: Option<String>,
+    port_write: Option<u16>,
+    port_read: Option<u16>,
+    dbname: Option<String>,
+}
+
+impl fmt::Debug for PostgresSecretPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PostgresSecretPayload")
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .field("host", &self.host)
+            .field("dbname", &self.dbname)
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+struct NatsSecretPayload {
+    username: String,
+    password: String,
+}
+
+impl fmt::Debug for NatsSecretPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NatsSecretPayload")
+            .field("username", &self.username)
+            .field("password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// PostgreSQL connection strings built in memory from AWS Secrets Manager.
+pub struct PostgresConnectionStrings {
+    writer: String,
+    reader: Option<String>,
+}
+
+impl PostgresConnectionStrings {
+    /// Returns the primary (writer) connection string.
+    pub fn writer(&self) -> &str {
+        &self.writer
+    }
+
+    /// Returns the read-replica connection string when configured.
+    pub fn reader(&self) -> Option<&str> {
+        self.reader.as_deref()
+    }
+}
+
+impl fmt::Debug for PostgresConnectionStrings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PostgresConnectionStrings")
+            .field("writer", &"[REDACTED]")
+            .field("has_reader", &self.reader.is_some())
+            .finish()
+    }
+}
+
+/// Optional mTLS file paths for PostgreSQL `sslmode=verify-full` connections.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TlsPaths {
+    pub ca_bundle: String,
+    pub cert: String,
+    pub key: String,
+}
+
+impl TlsPaths {
+    /// Reads `TLS_CA_BUNDLE`, `TLS_CERT`, and `TLS_KEY` from the environment if all are set.
+    pub fn from_env() -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        let ca = non_empty_env("TLS_CA_BUNDLE");
+        let cert = non_empty_env("TLS_CERT");
+        let key = non_empty_env("TLS_KEY");
+        match (ca, cert, key) {
+            (Some(ca_bundle), Some(cert), Some(key)) => Ok(Some(Self {
+                ca_bundle,
+                cert,
+                key,
+            })),
+            (None, None, None) => Ok(None),
+            _ => Err("TLS_CA_BUNDLE, TLS_CERT, and TLS_KEY must all be configured together".into()),
+        }
+    }
+}
+
+/// Loads PostgreSQL credentials from `POSTGRES_SECRET_ID` if configured and builds
+/// writer/reader connection strings in memory.
+pub async fn load_postgres_from_env(
+) -> Result<Option<PostgresConnectionStrings>, Box<dyn std::error::Error>> {
+    let Some(secret_id) = non_empty_env("POSTGRES_SECRET_ID") else {
+        return Ok(None);
+    };
+    let secret_str = fetch_secret_string(&secret_id).await?;
+    let payload: PostgresSecretPayload = serde_json::from_str(&secret_str)?;
+    if payload.username.trim().is_empty() || payload.password.is_empty() {
+        return Err("POSTGRES_SECRET_ID payload must include username and password".into());
+    }
+    let host = non_empty_env("POSTGRES_HOST")
+        .or(payload.host)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("POSTGRES_HOST is required when POSTGRES_SECRET_ID is configured")?;
+    let dbname = non_empty_env("POSTGRES_DBNAME")
+        .or(payload.dbname)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or("POSTGRES_DBNAME is required when POSTGRES_SECRET_ID is configured")?;
+    let port_write = parse_port_env("POSTGRES_PORT_WRITE")?.or(payload.port_write).unwrap_or(5432);
+    let port_read = parse_port_env("POSTGRES_PORT_READ")?.or(payload.port_read);
+    let tls = TlsPaths::from_env()?;
+
+    let writer = build_postgres_url(
+        &host,
+        port_write,
+        &dbname,
+        &payload.username,
+        &payload.password,
+        tls.as_ref(),
+    )?;
+    let reader = port_read
+        .map(|port| {
+            build_postgres_url(
+                &host,
+                port,
+                &dbname,
+                &payload.username,
+                &payload.password,
+                tls.as_ref(),
+            )
+        })
+        .transpose()?;
+
+    Ok(Some(PostgresConnectionStrings { writer, reader }))
+}
+
+/// Loads NATS URL and ACL credentials from `NATS_SECRET_ID` when configured, or falls
+/// back to `GATEWAY_NATS_URL`, `GATEWAY_NATS_USER`, and `GATEWAY_NATS_PASSWORD`.
+pub async fn load_nats_from_env(
+    environment: &str,
+    has_tls: bool,
+    require_mtls: bool,
+) -> Result<(String, String, String), Box<dyn std::error::Error>> {
+    if let Some(secret_id) = non_empty_env("NATS_SECRET_ID") {
+        let secret_str = fetch_secret_string(&secret_id).await?;
+        let payload: NatsSecretPayload = serde_json::from_str(&secret_str)?;
+        if payload.username.trim().is_empty() || payload.password.is_empty() {
+            return Err("NATS_SECRET_ID payload must include username and password".into());
+        }
+        let nats_url = match non_empty_env("NATS_HOST") {
+            Some(host) => {
+                let port = parse_port_env("NATS_PORT")?.unwrap_or(4222);
+                build_nats_url(
+                    &host,
+                    port,
+                    has_tls || require_mtls || environment == "production",
+                )
+            }
+            None => env::var("GATEWAY_NATS_URL")
+                .unwrap_or_else(|_| "nats://127.0.0.1:4222".to_owned()),
+        };
+        return Ok((nats_url, payload.username, payload.password));
+    }
+
+    let nats_url =
+        env::var("GATEWAY_NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4222".to_owned());
+    let nats_user = env::var("GATEWAY_NATS_USER").unwrap_or_default();
+    let nats_password = env::var("GATEWAY_NATS_PASSWORD").unwrap_or_default();
+    Ok((nats_url, nats_user, nats_password))
+}
+
+/// Builds a NATS connection URL without credentials.
+pub fn build_nats_url(host: &str, port: u16, use_tls: bool) -> String {
+    let scheme = if use_tls { "tls" } else { "nats" };
+    format!("{scheme}://{host}:{port}")
+}
+
+/// Builds a PostgreSQL connection URL in memory, percent-encoding username and password.
+pub fn build_postgres_url(
+    host: &str,
+    port: u16,
+    dbname: &str,
+    username: &str,
+    password: &str,
+    tls: Option<&TlsPaths>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let mut parsed = url::Url::parse(&format!("postgres://{host}:{port}/{dbname}"))?;
+    parsed
+        .set_username(username)
+        .map_err(|()| "invalid PostgreSQL username in secret")?;
+    parsed
+        .set_password(Some(password))
+        .map_err(|()| "invalid PostgreSQL password in secret")?;
+    if let Some(paths) = tls {
+        parsed
+            .query_pairs_mut()
+            .append_pair("sslmode", "verify-full")
+            .append_pair("sslrootcert", &paths.ca_bundle)
+            .append_pair("sslcert", &paths.cert)
+            .append_pair("sslkey", &paths.key);
+    }
+    Ok(parsed.into())
+}
+
+async fn fetch_secret_string(secret_id: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let aws_cfg = aws_config::defaults(BehaviorVersion::latest()).load().await;
+    let client = Client::new(&aws_cfg);
+    let response = client
+        .get_secret_value()
+        .secret_id(secret_id)
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::error!(
+                event.name = "service.configuration.secret_load_failed",
+                component = "gateway_runtime",
+                operation = "get_secret_value",
+                dependency = "aws_secretsmanager",
+                secret_id,
+                error_code = "aws_secret_fetch_failed",
+                error_category = "configuration",
+                error_class = %error
+            );
+            format!("failed to load AWS secret {secret_id}")
+        })?;
+    let secret = response
+        .secret_string()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("AWS secret {secret_id} did not contain SecretString"))?;
+    Ok(secret.to_owned())
+}
+
+fn non_empty_env(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn parse_port_env(name: &str) -> Result<Option<u16>, Box<dyn std::error::Error>> {
+    let Some(raw) = non_empty_env(name) else {
+        return Ok(None);
+    };
+    let port = raw.parse::<u16>()?;
+    if port == 0 {
+        return Err(format!("{name} must be greater than zero").into());
+    }
+    Ok(Some(port))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_postgres_url_and_redacts_debug() {
+        let tls = TlsPaths {
+            ca_bundle: "/etc/ruta-pay/credentials/ca-bundle.crt".to_owned(),
+            cert: "/etc/ruta-pay/credentials/service.crt".to_owned(),
+            key: "/etc/ruta-pay/credentials/service.key".to_owned(),
+        };
+        let writer = build_postgres_url(
+            "postgres.tail4eafc5.ts.net",
+            5432,
+            "ruta_pay",
+            "pasarela_rt",
+            "secret#123",
+            Some(&tls),
+        )
+        .expect("url builds");
+        let parsed = url::Url::parse(&writer).expect("valid url");
+        assert_eq!(parsed.password(), Some("secret%23123"));
+
+        let conn = PostgresConnectionStrings {
+            writer,
+            reader: None,
+        };
+        let debug_text = format!("{conn:?}");
+        assert!(!debug_text.contains("secret"));
+        assert!(debug_text.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn builds_nats_url_with_tls_when_enabled() {
+        assert_eq!(
+            build_nats_url("nats.tail4eafc5.ts.net", 4222, true),
+            "tls://nats.tail4eafc5.ts.net:4222"
+        );
+    }
+}

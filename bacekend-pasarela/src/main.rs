@@ -5,7 +5,7 @@ use payvia_observability::telemetry::{TelemetryConfig, initialize};
 use tokio::{net::TcpListener, sync::watch};
 
 use bacekend_pasarela::{
-    metrics,
+    aws_secrets, metrics,
     reconciliation_worker::{self, ReconciliationWorkerConfig},
     webhooks::{GatewayWebhookState, load_account_registry, load_event_signing_key, router},
 };
@@ -64,19 +64,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let platform_request_key = load_event_signing_key(&platform_request_key)?;
     let platform_request_key_id = env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID")
         .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID is required")?;
-    let nats_url =
-        env::var("GATEWAY_NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4222".to_owned());
+    let require_mtls =
+        env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+    let tls_paths = resolve_nats_tls_paths();
+    let has_tls = tls_paths.0.is_some() && tls_paths.1.is_some() && tls_paths.2.is_some();
+
+    if let Some(postgres_urls) = aws_secrets::load_postgres_from_env().await? {
+        tracing::info!(
+            event.name = "service.configuration.postgres_secret_loaded",
+            component = "gateway_runtime",
+            has_writer = !postgres_urls.writer().is_empty(),
+            has_reader = postgres_urls.reader().is_some()
+        );
+    }
+
+    let (nats_url, nats_user, nats_password) =
+        aws_secrets::load_nats_from_env(&environment, has_tls, require_mtls).await?;
     if environment == "production" && !nats_url.starts_with("tls://") {
         return Err("gateway_nats_tls_required".into());
     }
     let mapped_identity = environment == "production";
-    let nats_user = env::var("GATEWAY_NATS_USER").unwrap_or_default();
-    let nats_password = env::var("GATEWAY_NATS_PASSWORD").unwrap_or_default();
     if !mapped_identity && (nats_user.trim().is_empty() || nats_password.len() < 32) {
         return Err("gateway NATS credentials are invalid".into());
     }
 
-    let options = build_nats_options(nats_user, nats_password).map_err(|error_code| {
+    let options =
+        build_nats_options(nats_user, nats_password, tls_paths, require_mtls).map_err(|error_code| {
         tracing::error!(
             event.name = "service.configuration.invalid",
             component = "gateway_runtime",
@@ -147,25 +160,43 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn build_nats_options(username: String, password: String) -> Result<ConnectOptions, &'static str> {
-    let root = env::var_os("NATS_TLS_ROOT_CA").filter(|value| !value.is_empty());
-    let certificate = env::var_os("NATS_TLS_CLIENT_CERT").filter(|value| !value.is_empty());
-    let private_key = env::var_os("NATS_TLS_CLIENT_KEY").filter(|value| !value.is_empty());
+fn resolve_nats_tls_paths() -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
+    let root = env::var_os("NATS_TLS_ROOT_CA")
+        .or_else(|| env::var_os("TLS_CA_BUNDLE"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let certificate = env::var_os("NATS_TLS_CLIENT_CERT")
+        .or_else(|| env::var_os("TLS_CERT"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let private_key = env::var_os("NATS_TLS_CLIENT_KEY")
+        .or_else(|| env::var_os("TLS_KEY"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    (root, certificate, private_key)
+}
+
+fn build_nats_options(
+    username: String,
+    password: String,
+    tls_paths: (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>),
+    require_mtls: bool,
+) -> Result<ConnectOptions, &'static str> {
+    let (root, certificate, private_key) = tls_paths;
     let mapped_identity =
         env::var("GATEWAY_ENV").is_ok_and(|value| value.eq_ignore_ascii_case("production"));
-    let required = mapped_identity
-        || env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+    let required = mapped_identity || require_mtls;
     match (root, certificate, private_key) {
-        (Some(root), Some(certificate), Some(private_key)) if mapped_identity => {
+        (Some(root), Some(certificate), Some(private_key)) if username.trim().is_empty() => {
             Ok(ConnectOptions::new()
-                .add_root_certificates(PathBuf::from(root))
-                .add_client_certificate(PathBuf::from(certificate), PathBuf::from(private_key))
+                .add_root_certificates(root)
+                .add_client_certificate(certificate, private_key)
                 .require_tls(true))
         }
         (Some(root), Some(certificate), Some(private_key)) => {
             Ok(ConnectOptions::with_user_and_password(username, password)
-                .add_root_certificates(PathBuf::from(root))
-                .add_client_certificate(PathBuf::from(certificate), PathBuf::from(private_key))
+                .add_root_certificates(root)
+                .add_client_certificate(certificate, private_key)
                 .require_tls(true))
         }
         (None, None, None) if !required => {

@@ -3,6 +3,7 @@ use thiserror::Error;
 
 pub struct AppConfig {
     pub database_url: String,
+    pub database_read_url: Option<String>,
     pub redis_url: String,
     pub redis_tls_root_ca: Option<PathBuf>,
     pub redis_tls_client_cert: Option<PathBuf>,
@@ -49,12 +50,94 @@ impl ConfigError {
 }
 
 impl AppConfig {
+    /// Loads configuration from environment variables and, when configured,
+    /// resolves PostgreSQL and NATS credentials from AWS Secrets Manager in memory.
+    pub async fn load() -> Result<Self, ConfigError> {
+        let environment = value("APP_ENV", "development");
+        let require_mtls =
+            env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+
+        let (database_url, database_read_url) = match optional("POSTGRES_SECRET_ID") {
+            Some(secret_id) => super::aws_secrets::load_postgres_urls(&secret_id).await?,
+            None => (database_url()?, optional_database_read_url()?),
+        };
+
+        let nats_tls_root_ca = optional_path("NATS_TLS_ROOT_CA")
+            .or_else(|| optional_path("TLS_CA_BUNDLE"));
+        let nats_tls_client_cert = optional_path("NATS_TLS_CLIENT_CERT")
+            .or_else(|| optional_path("TLS_CERT"));
+        let nats_tls_client_key = optional_path("NATS_TLS_CLIENT_KEY")
+            .or_else(|| optional_path("TLS_KEY"));
+        let has_nats_tls = nats_tls_root_ca.is_some()
+            && nats_tls_client_cert.is_some()
+            && nats_tls_client_key.is_some();
+
+        let (nats_url, nats_username, nats_password) = match optional("NATS_SECRET_ID") {
+            Some(secret_id) => {
+                let (username, password) =
+                    super::aws_secrets::load_nats_credentials(&secret_id).await?;
+                let url = match optional("NATS_HOST") {
+                    Some(host) => {
+                        let port = optional("NATS_PORT")
+                            .map(|raw| {
+                                raw.parse::<u16>().map_err(|_| ConfigError::InvalidValue {
+                                    variable: "NATS_PORT",
+                                })
+                            })
+                            .transpose()?
+                            .unwrap_or(4222);
+                        super::aws_secrets::build_nats_url(
+                            &host,
+                            port,
+                            has_nats_tls || require_mtls || environment == "production",
+                        )
+                    }
+                    None => nats_url()?,
+                };
+                (url, username, password)
+            }
+            None => (
+                nats_url()?,
+                nats_credential("NATS_USER", environment == "production")?,
+                nats_credential("NATS_PASSWORD", environment == "production")?,
+            ),
+        };
+
+        let config = Self {
+            database_url,
+            database_read_url,
+            redis_url: redis_url()?,
+            redis_tls_root_ca: optional_path("PLATFORM_REDIS_TLS_ROOT_CA"),
+            redis_tls_client_cert: optional_path("PLATFORM_REDIS_TLS_CLIENT_CERT"),
+            redis_tls_client_key: optional_path("PLATFORM_REDIS_TLS_CLIENT_KEY"),
+            nats_tls_root_ca,
+            nats_tls_client_cert,
+            nats_tls_client_key,
+            require_mtls,
+            nats_url,
+            nats_username,
+            nats_password,
+            http_addr: address("APP_HTTP_ADDR", "0.0.0.0:8080")?,
+            grpc_addr: address("APP_MODULE_GRPC_ADDR", "127.0.0.1:50051")?,
+            metrics_addr: address("APP_METRICS_ADDR", "127.0.0.1:9090")?,
+            environment,
+            version: value("APP_VERSION", env!("CARGO_PKG_VERSION")),
+            otlp_endpoint: otlp_endpoint()?,
+            sentry_dsn: sentry_dsn()?,
+            sentry_traces_sample_rate: sentry_traces_sample_rate()?,
+            metrics_token: optional("APP_METRICS_BEARER_TOKEN"),
+        };
+        validate_config(&config)?;
+        Ok(config)
+    }
+
     pub fn from_env() -> Result<Self, ConfigError> {
         let environment = value("APP_ENV", "development");
         let require_mtls =
             env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
         let config = Self {
             database_url: database_url()?,
+            database_read_url: optional_database_read_url()?,
             redis_url: redis_url()?,
             redis_tls_root_ca: optional_path("PLATFORM_REDIS_TLS_ROOT_CA"),
             redis_tls_client_cert: optional_path("PLATFORM_REDIS_TLS_CLIENT_CERT"),
@@ -93,6 +176,15 @@ fn validate_config(config: &AppConfig) -> Result<(), ConfigError> {
     if !validate_database_url(&config.database_url) {
         return Err(ConfigError::InvalidValue {
             variable: "PLATFORM_DATABASE_URL",
+        });
+    }
+    if config
+        .database_read_url
+        .as_deref()
+        .is_some_and(|url| !validate_database_url(url))
+    {
+        return Err(ConfigError::InvalidValue {
+            variable: "PLATFORM_DATABASE_READ_URL",
         });
     }
     if !validate_redis_url(&config.redis_url) {
@@ -135,6 +227,19 @@ fn validate_config(config: &AppConfig) -> Result<(), ConfigError> {
         return Err(ConfigError::InvalidValue {
             variable: "PLATFORM_DATABASE_URL",
         });
+    }
+    if config.environment == "production" {
+        let read_url = config
+            .database_read_url
+            .as_deref()
+            .ok_or(ConfigError::InvalidValue {
+                variable: "PLATFORM_DATABASE_READ_URL",
+            })?;
+        if read_url == config.database_url || !validate_production_database_url(read_url) {
+            return Err(ConfigError::InvalidValue {
+                variable: "PLATFORM_DATABASE_READ_URL",
+            });
+        }
     }
     if (config.environment == "production" || config.require_mtls)
         && (url::Url::parse(&config.redis_url).is_ok_and(|url| url.scheme() != "rediss")
@@ -183,6 +288,18 @@ fn database_url() -> Result<String, ConfigError> {
     Ok(value)
 }
 
+fn optional_database_read_url() -> Result<Option<String>, ConfigError> {
+    let Some(value) = optional("PLATFORM_DATABASE_READ_URL") else {
+        return Ok(None);
+    };
+    if !validate_database_url(&value) {
+        return Err(ConfigError::InvalidValue {
+            variable: "PLATFORM_DATABASE_READ_URL",
+        });
+    }
+    Ok(Some(value))
+}
+
 fn validate_database_url(value: &str) -> bool {
     url::Url::parse(value).is_ok_and(|url| {
         url.scheme() == "postgres"
@@ -190,7 +307,12 @@ fn validate_database_url(value: &str) -> bool {
             && !url.username().is_empty()
             && url.password().is_some()
             && url.query_pairs().all(|(key, value)| {
-                !matches!(key.as_ref(), "password" | "sslpassword") && value.len() <= 32
+                let max_len = if matches!(key.as_ref(), "sslrootcert" | "sslcert" | "sslkey") {
+                    256
+                } else {
+                    32
+                };
+                !matches!(key.as_ref(), "password" | "sslpassword") && value.len() <= max_len
             })
     })
 }
