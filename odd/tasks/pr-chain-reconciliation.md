@@ -28,8 +28,8 @@ Acceptance: AWS may hold Wompi credentials used by Payvia/platform to charge ten
 
 - T1 — Fix PR #17 source-file limits and CI acceptance prerequisites; route: inline; status: done; risk: item 5 (CI environment configuration); commits: `1d524f5`, `52d98bf`, `410a0d8`, `5d7d207`, `2d34a45`, `1a10153`.
 - T2 — Map PR #17 and infra-branch changes, resolve S2/S4 scope, and define slices; route: inline; status: done; risk: none; commit: none (read-only mapping).
-- T3 — Create the feature tracker branch and Draft tracker PR; route: inline; status: in_progress; risk: item 5 (branch/PR delivery); commit: pending.
-- T4 — Slice NATS acceptance fixtures and CI provisioning; route: inline; status: pending; risk: item 5; size: 144.
+- T3 — Create the feature tracker branch and Draft tracker PR; route: inline; status: done; risk: item 5 (branch/PR delivery); commit: `d7ef82a`; PR: #18.
+- T4 — Slice NATS acceptance fixtures and CI provisioning; route: inline; status: in_progress; risk: item 5; size: 144.
 - T5 — Slice Pasarela startup/environment configuration; route: inline; status: pending; risk: item 2 (secret handling) and item 3 (configuration contract); size: 122.
 - T6 — Slice platform URL validation with tests; route: inline; status: pending; risk: item 3 (configuration contract); size: 504; size-exception request authorized.
 - T7 — Slice platform migration URL validation; route: inline; status: pending; risk: item 3 (configuration contract); size: 72.
@@ -71,3 +71,4 @@ Acceptance: AWS may hold Wompi credentials used by Payvia/platform to charge ten
 - L14 — Infra-branch mapping found app-owned units in commits `381da4a`, `e67eafc`, `59c7d48`, platform-only `4bc4a2a`, and `4fb4bfb`; exclude gateway `wompi_accounts`, deployment, observability-infrastructure, and Compose changes. Several allowed files overlap PR #17 but the branches meet only at `main`; reconcile rather than treating those changes as already applied. Platform AWS startup is 464 lines; gateway startup is 1,112 visible lines including generated lockfile (397 authored lines); documentation needs adjustment before inclusion.
 - L15 — 2026-12-03: User authorized creating five Draft child PRs with explicit size-exception requests, pending acceptance, and no merge; PR #16 and PR #17 remain unchanged.
 - L16 — 2026-12-03: User selected `all_application_work`: re-slice all application/documentation changes from PR #17 and add compatible application changes from `infra/reuse-shared-step-ca`, while preserving PR #16 and PR #17.
+- L17 — Created draft tracker PR #18 from `feature/pr-chain-reconciliation` to `main`, commit `d7ef82a` (+73/−0). It is OPEN/Draft; it documents the scope and planned slices, with no source-code changes.
