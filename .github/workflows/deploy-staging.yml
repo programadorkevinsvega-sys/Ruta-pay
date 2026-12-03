@@ -46,8 +46,9 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  APP_PRINCIPAL_IP: 100.99.167.47
-  APP_REPLICA_IP: 100.71.59.52
+  APP_PRINCIPAL_HOST: app-principal.tail4eafc5.ts.net
+  APP_REPLICA_HOST: app-replica.tail4eafc5.ts.net
+  DEPLOY_USER: ubuntu
   PLATAFORM_HEALTH_PORT: '18080'
   PASARELA_HEALTH_PORT: '18081'
 
@@ -123,7 +124,7 @@ jobs:
           path: staging-bundle/
 
   deploy:
-    name: Deploy Binaries via Tailscale + systemd
+    name: Deploy Binaries via Tailscale SSH + systemd
     needs: build
     runs-on: ubuntu-24.04
     environment: staging
@@ -141,35 +142,43 @@ jobs:
           oauth-secret: ${{ secrets.TAILSCALE_OAUTH_SECRET }}
           tags: tag:ci
 
-      - name: Configure SSH private key for staging VMs
-        env:
-          SSH_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+      - name: Wait for Tailscale connection and target peers
         run: |
-          if [[ -z "$SSH_KEY" ]]; then
-            echo "::error::Missing STAGING_SSH_PRIVATE_KEY secret"
-            exit 1
-          fi
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_staging
-          chmod 600 ~/.ssh/id_staging
+          set -euo pipefail
+          for attempt in $(seq 1 12); do
+            if tailscale status --peers=false >/dev/null 2>&1; then
+              break
+            fi
+            if [[ "$attempt" -eq 12 ]]; then
+              echo "::error::Tailscale did not become ready in time"
+              exit 1
+            fi
+            sleep 2
+          done
 
-      - name: Wait for Tailscale peer reachability and trust host keys
-        run: |
           TARGET="${{ github.event.inputs.target_vm || 'both' }}"
           HOSTS=()
           if [[ "$TARGET" == "both" || "$TARGET" == "app-principal" ]]; then
-            HOSTS+=("${APP_PRINCIPAL_IP}")
+            HOSTS+=("${APP_PRINCIPAL_HOST}")
           fi
           if [[ "$TARGET" == "both" || "$TARGET" == "app-replica" ]]; then
-            HOSTS+=("${APP_REPLICA_IP}")
+            HOSTS+=("${APP_REPLICA_HOST}")
           fi
-          for ip in "${HOSTS[@]}"; do
-            tailscale ping --timeout 5s "$ip" || true
-            ssh-keyscan -T 10 -H "$ip" >> ~/.ssh/known_hosts
+
+          for host in "${HOSTS[@]}"; do
+            for attempt in $(seq 1 10); do
+              if tailscale ping --timeout 5s "$host" >/dev/null 2>&1; then
+                break
+              fi
+              if [[ "$attempt" -eq 10 ]]; then
+                echo "::error::Tailscale peer ${host} unreachable"
+                exit 1
+              fi
+              sleep 2
+            done
           done
 
-      - name: Deploy to staging VMs
+      - name: Deploy sequentially to staging VMs
         env:
           DEPLOY_PLATAFORM: ${{ needs.build.outputs.deploy_plataform }}
           DEPLOY_PASARELA: ${{ needs.build.outputs.deploy_pasarela }}
@@ -177,84 +186,105 @@ jobs:
           RUN_MIGRATIONS: ${{ github.event.inputs.run_migrations || 'true' }}
         run: |
           set -euo pipefail
-          SSH_OPTS="-i ~/.ssh/id_staging -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
+          SSH_OPTS="-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
 
           deploy_vm() {
-            local vm_name="$1"
-            local vm_ip="$2"
-            local is_primary="$3"
+            local vm_host="$1"
+            local is_primary="$2"
+            local remote_target="${DEPLOY_USER}@${vm_host}"
+            local remote_stage="/tmp/ruta-pay-deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
             echo "================================================"
-            echo "Deploying to ${vm_name} (${vm_ip})"
+            echo "Deploying to ${vm_host} (primary=${is_primary})"
             echo "================================================"
 
-            ssh $SSH_OPTS "root@${vm_ip}" "mkdir -p /opt/ruta-pay/plataform /opt/ruta-pay/pasarela /etc/ruta-pay && chmod 0750 /opt/ruta-pay /etc/ruta-pay"
+            ssh $SSH_OPTS "$remote_target" "rm -rf '${remote_stage}' && mkdir -p '${remote_stage}'"
 
             if [[ "$DEPLOY_PLATAFORM" == "true" ]]; then
-              scp $SSH_OPTS dist/systemd/ruta-pay-plataform.service \
-                "root@${vm_ip}:/etc/systemd/system/ruta-pay-plataform.service"
-              scp $SSH_OPTS dist/bin/bacekend-plataform \
-                "root@${vm_ip}:/usr/local/bin/ruta-pay-plataform.new"
+              scp $SSH_OPTS \
+                dist/systemd/ruta-pay-plataform.service \
+                dist/bin/bacekend-plataform \
+                "${remote_target}:${remote_stage}/"
               if [[ "$is_primary" == "true" ]]; then
-                scp $SSH_OPTS dist/bin/migrate-platform \
-                  "root@${vm_ip}:/usr/local/bin/ruta-pay-migrate-platform.new"
+                scp $SSH_OPTS \
+                  dist/bin/migrate-platform \
+                  "${remote_target}:${remote_stage}/"
               fi
             fi
 
             if [[ "$DEPLOY_PASARELA" == "true" ]]; then
-              scp $SSH_OPTS dist/systemd/ruta-pay-pasarela.service \
-                "root@${vm_ip}:/etc/systemd/system/ruta-pay-pasarela.service"
-              scp $SSH_OPTS dist/bin/bacekend-pasarela \
-                "root@${vm_ip}:/usr/local/bin/ruta-pay-pasarela.new"
+              scp $SSH_OPTS \
+                dist/systemd/ruta-pay-pasarela.service \
+                dist/bin/bacekend-pasarela \
+                "${remote_target}:${remote_stage}/"
             fi
 
-            ssh $SSH_OPTS "root@${vm_ip}" bash -s -- \
-              "$DEPLOY_PLATAFORM" "$DEPLOY_PASARELA" "$is_primary" "$RUN_MIGRATIONS" \
+            ssh $SSH_OPTS "$remote_target" bash -s -- \
+              "$remote_stage" "$DEPLOY_PLATAFORM" "$DEPLOY_PASARELA" \
+              "$is_primary" "$RUN_MIGRATIONS" \
               "$PLATAFORM_HEALTH_PORT" "$PASARELA_HEALTH_PORT" <<'ENDSSH'
               set -euo pipefail
-              DEPLOY_PLATAFORM="$1"
-              DEPLOY_PASARELA="$2"
-              IS_PRIMARY="$3"
-              RUN_MIGRATIONS="$4"
-              PLATAFORM_PORT="$5"
-              PASARELA_PORT="$6"
+              STAGE_DIR="$1"
+              DEPLOY_PLATAFORM="$2"
+              DEPLOY_PASARELA="$3"
+              IS_PRIMARY="$4"
+              RUN_MIGRATIONS="$5"
+              PLATAFORM_PORT="$6"
+              PASARELA_PORT="$7"
 
-              systemctl daemon-reload
+              cleanup() {
+                rm -rf "${STAGE_DIR}"
+              }
+              trap cleanup EXIT
+
+              sudo mkdir -p /opt/ruta-pay/plataform /opt/ruta-pay/pasarela /etc/ruta-pay
+              sudo chmod 0750 /opt/ruta-pay /etc/ruta-pay
 
               if [[ "$DEPLOY_PLATAFORM" == "true" ]]; then
-                chmod 0755 /usr/local/bin/ruta-pay-plataform.new
-                mv -f /usr/local/bin/ruta-pay-plataform.new /usr/local/bin/ruta-pay-plataform
+                sudo install -m 0644 "${STAGE_DIR}/ruta-pay-plataform.service" \
+                  /etc/systemd/system/ruta-pay-plataform.service
+                sudo install -m 0755 "${STAGE_DIR}/bacekend-plataform" \
+                  /usr/local/bin/ruta-pay-plataform.new
+                sudo mv -f /usr/local/bin/ruta-pay-plataform.new /usr/local/bin/ruta-pay-plataform
+
                 if [[ "$IS_PRIMARY" == "true" ]]; then
-                  chmod 0755 /usr/local/bin/ruta-pay-migrate-platform.new
-                  mv -f /usr/local/bin/ruta-pay-migrate-platform.new /usr/local/bin/ruta-pay-migrate-platform
+                  sudo install -m 0755 "${STAGE_DIR}/migrate-platform" \
+                    /usr/local/bin/ruta-pay-migrate-platform.new
+                  sudo mv -f /usr/local/bin/ruta-pay-migrate-platform.new \
+                    /usr/local/bin/ruta-pay-migrate-platform
+
                   if [[ "$RUN_MIGRATIONS" == "true" ]]; then
-                    if [[ ! -r /etc/ruta-pay/plataform.env ]]; then
+                    if ! sudo test -r /etc/ruta-pay/plataform.env; then
                       echo "ERROR: Missing /etc/ruta-pay/plataform.env" >&2
                       exit 1
                     fi
-                    set -a
-                    source /etc/ruta-pay/plataform.env
-                    set +a
-                    if [[ -n "${PLATFORM_MIGRATION_DATABASE_URL:-}" ]]; then
-                      echo "Running ruta-pay-migrate-platform on app-principal..."
-                      HOME=/root AWS_CONFIG_FILE=/root/.aws/config /usr/local/bin/ruta-pay-migrate-platform
-                    else
-                      echo "ERROR: PLATFORM_MIGRATION_DATABASE_URL is not set in /etc/ruta-pay/plataform.env" >&2
-                      exit 1
-                    fi
+                    echo "Running ruta-pay-migrate-platform on ${HOSTNAME}..."
+                    sudo bash -c 'set -euo pipefail; set -a; source /etc/ruta-pay/plataform.env; set +a; if [[ -z "${PLATFORM_MIGRATION_DATABASE_URL:-}" ]]; then echo "ERROR: PLATFORM_MIGRATION_DATABASE_URL is not set in /etc/ruta-pay/plataform.env" >&2; exit 1; fi; HOME=/root AWS_CONFIG_FILE=/root/.aws/config /usr/local/bin/ruta-pay-migrate-platform'
                   fi
                 fi
+              fi
 
-                systemctl enable ruta-pay-plataform.service
-                systemctl restart ruta-pay-plataform.service
+              if [[ "$DEPLOY_PASARELA" == "true" ]]; then
+                sudo install -m 0644 "${STAGE_DIR}/ruta-pay-pasarela.service" \
+                  /etc/systemd/system/ruta-pay-pasarela.service
+                sudo install -m 0755 "${STAGE_DIR}/bacekend-pasarela" \
+                  /usr/local/bin/ruta-pay-pasarela.new
+                sudo mv -f /usr/local/bin/ruta-pay-pasarela.new /usr/local/bin/ruta-pay-pasarela
+              fi
+
+              sudo systemctl daemon-reload
+
+              if [[ "$DEPLOY_PLATAFORM" == "true" ]]; then
+                sudo systemctl enable ruta-pay-plataform.service
+                sudo systemctl restart ruta-pay-plataform.service
                 for i in $(seq 1 30); do
                   if curl -fsS "http://127.0.0.1:${PLATAFORM_PORT}/health/ready" >/dev/null; then
                     echo "ruta-pay-plataform ready!"
                     break
                   fi
                   if [[ "$i" -eq 30 ]]; then
-                    systemctl status ruta-pay-plataform.service --no-pager || true
-                    journalctl -u ruta-pay-plataform.service -n 50 --no-pager || true
+                    sudo systemctl status ruta-pay-plataform.service --no-pager || true
+                    sudo journalctl -u ruta-pay-plataform.service -n 50 --no-pager || true
                     exit 1
                   fi
                   sleep 2
@@ -262,18 +292,16 @@ jobs:
               fi
 
               if [[ "$DEPLOY_PASARELA" == "true" ]]; then
-                chmod 0755 /usr/local/bin/ruta-pay-pasarela.new
-                mv -f /usr/local/bin/ruta-pay-pasarela.new /usr/local/bin/ruta-pay-pasarela
-                systemctl enable ruta-pay-pasarela.service
-                systemctl restart ruta-pay-pasarela.service
+                sudo systemctl enable ruta-pay-pasarela.service
+                sudo systemctl restart ruta-pay-pasarela.service
                 for i in $(seq 1 30); do
                   if curl -fsS "http://127.0.0.1:${PASARELA_PORT}/health/ready" >/dev/null; then
                     echo "ruta-pay-pasarela ready!"
                     break
                   fi
                   if [[ "$i" -eq 30 ]]; then
-                    systemctl status ruta-pay-pasarela.service --no-pager || true
-                    journalctl -u ruta-pay-pasarela.service -n 50 --no-pager || true
+                    sudo systemctl status ruta-pay-pasarela.service --no-pager || true
+                    sudo journalctl -u ruta-pay-pasarela.service -n 50 --no-pager || true
                     exit 1
                   fi
                   sleep 2
@@ -282,9 +310,10 @@ jobs:
           ENDSSH
           }
 
+          # Desplegar secuencialmente: primero app-principal; si falla, set -e detiene antes de tocar app-replica.
           if [[ "$TARGET_VM" == "both" || "$TARGET_VM" == "app-principal" ]]; then
-            deploy_vm "app-principal" "${APP_PRINCIPAL_IP}" "true"
+            deploy_vm "${APP_PRINCIPAL_HOST}" "true"
           fi
           if [[ "$TARGET_VM" == "both" || "$TARGET_VM" == "app-replica" ]]; then
-            deploy_vm "app-replica" "${APP_REPLICA_IP}" "false"
+            deploy_vm "${APP_REPLICA_HOST}" "false"
           fi
