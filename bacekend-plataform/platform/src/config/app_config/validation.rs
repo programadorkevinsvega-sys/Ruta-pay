@@ -89,17 +89,16 @@ pub(super) fn validate_config(config: &AppConfig) -> Result<(), ConfigError> {
             });
         }
     }
-    if (config.environment == "production" || config.require_mtls)
-        && (url::Url::parse(&config.redis_url).is_ok_and(|url| url.scheme() != "rediss")
-            || !redis_tls_paths.iter().all(|configured| *configured))
-    {
-        return Err(ConfigError::InvalidValue {
-            variable: "PLATFORM_REDIS_URL",
-        });
-    }
     if config.require_mtls && !redis_tls_paths.iter().all(|configured| *configured) {
         return Err(ConfigError::InvalidValue {
             variable: "PLATFORM_REDIS_TLS_CLIENT_CERT",
+        });
+    }
+    if (config.environment == "production" || config.require_mtls)
+        && url::Url::parse(&config.redis_url).is_ok_and(|url| url.scheme() != "rediss")
+    {
+        return Err(ConfigError::InvalidValue {
+            variable: "PLATFORM_REDIS_URL",
         });
     }
     if config.require_mtls && !nats_tls_paths.iter().all(|configured| *configured) {

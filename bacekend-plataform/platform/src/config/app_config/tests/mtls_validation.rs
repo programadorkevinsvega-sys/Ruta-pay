@@ -5,6 +5,10 @@ fn production_requires_verified_database_tls_and_complete_redis_client_identity(
     let mut config = isolated_valid_config();
     config.environment = "production".to_owned();
     config.require_mtls = true;
+    config.database_read_url = Some(
+        "postgres://reader:password@db-reader.internal/payvia?sslmode=verify-full&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
+            .to_owned(),
+    );
     config.database_url =
         "postgres://user:password@db.internal/payvia?sslmode=verify-full&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
             .to_owned();
