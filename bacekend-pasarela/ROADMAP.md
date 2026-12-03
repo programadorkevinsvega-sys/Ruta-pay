@@ -65,6 +65,7 @@ Toda aceptación de error prueba diagnóstico específico y respuesta final con 
 
 **Pruebas obligatorias de esta fase:** para cada caso de uso, automatizar caminos positivos/negativos, entradas inválidas y límites, duplicados/concurrencia, permisos/aislamiento, estados, fallos, integridad y redacción aplicables; registrar requisito→test→CI. No se aplaza a Fase 8.
 
+**Estado observado en el checkout 2026-12-03:** existe un registro estático de cuentas Wompi cargado al iniciar desde `GATEWAY_APP_SECRET_ID`/`GATEWAY_WOMPI_ACCOUNTS_JSON`; incluye `tenant_id`, `event_secret` y `private_key` y se usa en callbacks/reconciliación. Es una solución transitoria, no satisface esta fase ni justifica guardar credenciales tenant en AWS Secrets Manager. El objetivo sigue siendo recibirlas por BFF→plataforma→gRPC/mTLS y persistir ciphertext en `gateway_credentials`; Secrets Manager/KMS protege la clave maestra, no los registros tenant. Mantener el bootstrap hasta que el reemplazo esté implementado y aceptado para no romper callbacks/reconciliación.
 
 - [ ] Crear `gateway_credentials` como módulo/crate dueño del schema/migraciones de credenciales tenant, scopeados por tenant, proveedor, cuenta y ambiente.
 - [ ] Definir contratos/tipos por proveedor y comandos internos gRPC para almacenar, rotar, revocar, validar y entregar en memoria credenciales al adapter autorizado.

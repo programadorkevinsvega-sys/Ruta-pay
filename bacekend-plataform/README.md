@@ -16,9 +16,9 @@ Backend de plataforma: tenants, planes, facturación, autorización y reglas de 
 
 ## Backend de Plataforma Payvia
 
-## Estado verificado — 2026-11-03
+## Estado del checkout — 2026-12-03
 
-Este backend tiene integradas en main las implementaciones de sus Fases 0–3: auditoría/arquitectura, runtime/observabilidad, identidad/tenants/realtime y catálogo/entitlements. Las auditorías de Fases 0 y 1 conservan brechas abiertas y bloquean declarar conformidad total con la Definition of Done vigente. Las Fases 4–9 siguen pendientes. Consulta [PROJECT_STATUS.md](../PROJECT_STATUS.md) para los SHAs, PRs, ejecuciones CI y bloqueos detallados.
+El checkout revisado (`infra/reuse-shared-step-ca`, HEAD `4bc4a2a`) contiene identidad/tenants/realtime, catálogo/entitlements y un slice parcial de pagos y billing: Payment Intents, lifecycle, callbacks/reconciliación Wompi y consumo durable de uso facturable. Fase 4 no está cerrada; sus pendientes incluyen el ciclo completo de suscripciones y cobros, adapters salientes y aceptación externa. Esta nota describe código presente, no afirma que las pruebas se hayan ejecutado en este HEAD ni que la rama esté fusionada. Consulta [PROJECT_STATUS.md](../PROJECT_STATUS.md) y el [roadmap](ROADMAP.md) para los límites y evidencias.
 
 ## Propósito
 
@@ -191,7 +191,9 @@ Es una aplicación Rust/Tokio organizada como monolito modular: cada bounded con
 
 La autorización del servicio de pasarelas se realiza mediante gRPC interno autenticado (mTLS/identidad de servicio). Plataforma decide antes de cada operación tenant, entorno, cuenta, permiso, plan, cuota, acción y monto/moneda; solo entonces invoca el método del gateway y entrega una autorización firmada, breve y ligada a esa operación. Pasarelas verifica identidad, firma, scope, tenant, cuenta, importe y vigencia y rechaza por defecto cualquier mismatch. No se cachean permisos de negocio en Redis. Las consultas de solo lectura también requieren scope explícito. Así se evita un callback RPC circular desde pasarelas a plataforma durante la misma operación.
 
-Para registrar/rotar credenciales, el usuario las envía al BFF de plataforma; plataforma comprueba el permiso y las reenvía en un comando gRPC sobre mTLS al módulo `gateway_credentials` de pasarelas. Plataforma no persiste el valor ni lo publica en Outbox/NATS. El almacén cifrado lo protege con KMS/secret manager externo y solo entrega el secreto en memoria al adapter correcto para una operación autorizada. El navegador nunca puede volver a leerlo.
+**Flujo objetivo, todavía no implementado:** para registrar/rotar credenciales tenant, el usuario las enviará al BFF de plataforma; plataforma comprobará el permiso y las reenviará por gRPC/mTLS al módulo `gateway_credentials` de pasarelas. Ese módulo guardará el ciphertext en PostgreSQL y usará KMS/Secrets Manager para proteger la clave maestra, no para guardar las credenciales de cada tenant. El adapter autorizado recibirá el secreto solo en memoria; el navegador no podrá volver a leerlo.
+
+**Desfase del checkout:** actualmente el proceso de pasarelas carga `wompi_accounts` desde `GATEWAY_APP_SECRET_ID` o `GATEWAY_WOMPI_ACCOUNTS_JSON`; sus registros contienen `tenant_id`, `event_secret` y `private_key`. Este bootstrap estático no es el flujo del panel ni existe una decisión de arquitectura que lo establezca como destino. Es una implementación transitoria de la que hoy dependen callbacks y reconciliación; no retirar sus secretos hasta reemplazarla por `gateway_credentials`. Las credenciales de Wompi que Payvia usa para facturar sus propios tenants pertenecen a `platform_billing_wompi` y son otra cuenta/ownership.
 
 El backend de pasarelas no recibe autoridad permanente ni puede modificar planes, cuotas o estados de suscripción. El cobro que Payvia realiza a sus tenants pertenece a `platform_billing_wompi` y no pasa por el backend de pasarelas. Las credenciales de Payvia se separan de las credenciales tenant.
 
@@ -215,7 +217,7 @@ Toda operación administrativa y decisión de autorización es auditable. Se apl
 
 ## Estado del proyecto
 
-El estado vigente y los contratos realmente disponibles se mantienen en [`ROADMAP.md`](ROADMAP.md). Las Fases 1 y 2 están cerradas en la rama `feat/platform-phase-2-identity-tenants`; la Fase 2 cubre identidad, onboarding/membresías, aislamiento tenant, operaciones administrativas, API Keys y realtime recuperable. El acta de aceptación está en [`docs/phase-2/acceptance.md`](docs/phase-2/acceptance.md). La integración a `main` sigue pendiente de revisión mediante PR. La evidencia de Fase 1 está en [`docs/phase-1/acceptance.md`](docs/phase-1/acceptance.md); la auditoría y decisiones están en [`docs/phase-0/`](docs/phase-0/) y [`docs/adr/`](docs/adr/). Las fases posteriores y sus contratos no se deben presentar como implementados.
+El estado por componente, el checkout revisado y sus límites se mantienen en [`PROJECT_STATUS.md`](../PROJECT_STATUS.md) y [`ROADMAP.md`](ROADMAP.md). Fase 2 está integrada; catálogo/entitlements y varios recorridos de Fase 4 tienen implementación y pruebas, pero eso no cierra automáticamente su aceptación formal ni los requisitos de fases posteriores. El frontend tenant todavía no ofrece pagos ni configuración de credenciales.
 
 ## Roadmap y reglas
 

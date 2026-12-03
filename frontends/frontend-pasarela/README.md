@@ -71,9 +71,9 @@ La interfaz objetivo permite generar/rotar el secreto de endpoint con visualizac
 
 ## Credenciales de tus pasarelas
 
-El comercio puede registrar sus credenciales de Wompi, Bold u otra pasarela habilitada desde el dashboard. El formulario muestra únicamente los campos que requiere el adapter seleccionado y el entorno elegido. Al guardar, el secreto se envía una sola vez al BFF de plataforma; el backend verifica permisos y lo reenvía de forma cifrada al módulo `gateway_credentials` de pasarelas. El valor no se almacena en el estado del navegador después del envío ni se devuelve al consultar la cuenta. El dashboard muestra estado de configuración, fecha/versión de rotación y resultado de conexión, nunca la credencial.
+**Estado: diseño objetivo; el formulario todavía no está implementado.** Cuando esté disponible, el comercio podrá registrar credenciales de Wompi, Bold u otra pasarela habilitada desde el dashboard. El secreto se enviará una sola vez al BFF de plataforma; tras autorizarlo, el backend lo reenviará por gRPC/mTLS al módulo `gateway_credentials`, que guardará ciphertext y nunca devolverá el valor original. El dashboard mostrará estado de configuración y versión de rotación, no la credencial.
 
-La plataforma usa identidad de servicio y mTLS para comunicar el comando al backend de pasarelas. La autorización está ligada al tenant, cuenta, proveedor, entorno y operación. Esta UI no llama a la pasarela directamente y no almacena llaves permanentes.
+El contrato objetivo liga la autorización al tenant, cuenta, proveedor, entorno y operación. El navegador no llamará a la pasarela directamente ni almacenará llaves permanentes. Actualmente el backend de pasarelas carga un registro estático de cuentas Wompi asociadas a tenants desde configuración de arranque/AWS Secrets Manager; esa limitación temporal no es el flujo del dashboard ni el almacenamiento final. Consulta el [estado del backend de pasarelas](../../bacekend-pasarela/README.md) y su [roadmap de credenciales](../../bacekend-pasarela/ROADMAP.md).
 
 ## Límites de seguridad y arquitectura
 
