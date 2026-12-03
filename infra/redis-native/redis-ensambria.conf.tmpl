@@ -1,0 +1,36 @@
+# Redis nativo: exclusivamente caché TTL, TLS obligatorio y sin persistencia.
+bind 127.0.0.1 100.83.115.18 10.0.12.19
+protected-mode yes
+port 0
+tls-port 6379
+tls-cert-file /etc/pay-core/credentials/redis/server.crt
+tls-key-file /etc/pay-core/credentials/redis/server.key
+tls-ca-cert-file /etc/pay-core/credentials/redis/ca-bundle.crt
+tls-auth-clients yes
+tls-protocols "TLSv1.2 TLSv1.3"
+tls-replication yes
+tcp-backlog 256
+timeout 0
+tcp-keepalive 300
+daemonize no
+supervised systemd
+loglevel notice
+logfile ""
+databases 1
+
+# Redis command processing is primarily single-threaded. I/O threads only
+# assist network read/write and are not a capacity claim.
+io-threads 2
+io-threads-do-reads yes
+maxclients 2048
+
+# 16 GiB VM: dataset cap leaves headroom for OS, TLS buffers and connections.
+maxmemory 8gb
+maxmemory-policy allkeys-lru
+maxmemory-samples 10
+save ""
+appendonly no
+slowlog-log-slower-than 10000
+slowlog-max-len 128
+latency-monitor-threshold 100
+aclfile /etc/redis/users.acl

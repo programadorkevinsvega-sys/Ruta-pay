@@ -1,0 +1,25 @@
+[Unit]
+Description=pay-core PostgreSQL VM process-exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=postgres-process-exporter
+Group=postgres-process-exporter
+ExecStart=/usr/local/bin/process-exporter -web.listen-address=__PROCESS_EXPORTER_BIND_ADDRESS__:__PROCESS_EXPORTER_PORT__ -config.path=/etc/pay-core/postgres/process-exporter.yml -children=false -threads=false -gather-smaps=false -remove-empty-groups
+Restart=on-failure
+RestartSec=3s
+MemoryMax=128M
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

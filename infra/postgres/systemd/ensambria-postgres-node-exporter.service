@@ -1,0 +1,15 @@
+[Unit]
+Description=pay-core PostgreSQL VM node_exporter
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/docker compose --env-file /etc/pay-core/postgres/node-exporter.env   -f /etc/pay-core/postgres/compose.node-exporter.yml up --no-color
+ExecStop=/usr/bin/docker compose --env-file /etc/pay-core/postgres/node-exporter.env   -f /etc/pay-core/postgres/compose.node-exporter.yml down
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

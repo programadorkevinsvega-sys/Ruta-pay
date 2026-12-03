@@ -1,0 +1,20 @@
+scrape_configs:
+  - job_name: pay-core-redis-node
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    scheme: https
+    static_configs:
+      - targets:
+          - "__REDIS_NODE_EXPORTER_BIND_ADDRESS__:__REDIS_NODE_EXPORTER_PORT__"
+        labels:
+          app: redis
+          service: node-exporter
+          environment: "__REDIS_ENVIRONMENT__"
+          host: "__REDIS_HOST_LABEL__"
+    basic_auth:
+      username: "__REDIS_NODE_EXPORTER_HTTP_USER__"
+      password_file: "__REDIS_NODE_EXPORTER_PROMETHEUS_PASSWORD_FILE__"
+    tls_config:
+      ca_file: "__REDIS_PROMETHEUS_CA_FILE__"
+      server_name: "__REDIS_PROMETHEUS_SERVER_NAME__"
+      insecure_skip_verify: false

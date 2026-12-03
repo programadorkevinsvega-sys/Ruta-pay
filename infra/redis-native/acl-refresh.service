@@ -1,0 +1,15 @@
+[Unit]
+Description=Refresh Redis ACL from AWS Secrets Manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=-/etc/pay-core/redis/redis.env
+ExecStart=/usr/local/sbin/pay-core-redis-acl-refresh
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/etc/redis /etc/pay-core/redis

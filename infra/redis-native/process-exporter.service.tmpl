@@ -1,0 +1,26 @@
+[Unit]
+Description=pay-core Redis VM process-exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=redis-process-exporter
+Group=redis-process-exporter
+ExecStart=/usr/local/bin/process-exporter -web.listen-address=REDIS_EXPORTER_BIND_ADDRESS:REDIS_PROCESS_EXPORTER_PORT -web.config.file=/etc/pay-core/redis/monitoring/process-exporter-web.yml -config.path=/etc/pay-core/redis/monitoring/process-exporter.yml -children=false -threads=false -gather-smaps=false -remove-empty-groups
+Restart=on-failure
+RestartSec=3s
+MemoryMax=256M
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/etc/pay-core/redis/monitoring/process-exporter-web.yml /etc/pay-core/redis/monitoring/process-exporter.yml /etc/pay-core/credentials/redis/metrics/process-exporter.crt /etc/pay-core/credentials/redis/metrics/process-exporter.key
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

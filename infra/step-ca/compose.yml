@@ -1,0 +1,101 @@
+services:
+  step-ca:
+    image: smallstep/step-ca:0.30.2
+    user: "1000:1000"
+    entrypoint:
+      - /usr/local/bin/step-ca
+    environment:
+      STEPPATH: /home/step
+    command:
+      - /home/step/config/ca.json
+      - --password-file
+      - /run/secrets/ca-key-password
+    ports:
+      - "${STEP_CA_BIND_ADDRESS:?set STEP_CA_BIND_ADDRESS}:9000:9000"
+    volumes:
+      - /var/lib/step-ca:/home/step
+    secrets:
+      - source: ca_key_password
+        target: ca-key-password
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    privileged: true
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+      - apparmor=unconfined
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-k", "https://localhost:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: "no"
+
+  step-ca-init:
+    image: smallstep/step-ca:0.30.2
+    user: "1000:1000"
+    profiles:
+      - init
+    entrypoint:
+      - step
+    command:
+      - ca
+      - init
+      - --name
+      - pay-core Staging
+      - --dns
+      - ${STEP_CA_DNS_NAME:?set STEP_CA_DNS_NAME}
+      - --address
+      - :9000
+      - --provisioner
+      - ${STEP_CA_PROVISIONER:?set STEP_CA_PROVISIONER}
+      - --password-file
+      - /run/secrets/ca-key-password
+      - --provisioner-password-file
+      - /run/secrets/provisioner-password
+    environment:
+      STEPPATH: /home/step
+    volumes:
+      - /var/lib/step-ca:/home/step
+    secrets:
+      - source: ca_key_password
+        target: ca-key-password
+      - source: provisioner_password
+        target: provisioner-password
+    restart: "no"
+
+  step-ca-cli:
+    image: smallstep/step-ca:0.30.2
+    user: "1000:1000"
+    network_mode: host
+    profiles:
+      - cli
+    entrypoint:
+      - step
+    environment:
+      STEPPATH: /home/step
+      STEP_CA_URL: ${STEP_CA_URL:?set STEP_CA_URL}
+    volumes:
+      - /var/lib/step-ca:/home/step:ro
+      - /run/step-ca/requests:/requests
+    secrets:
+      - source: provisioner_password
+        target: provisioner-password
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+secrets:
+  ca_key_password:
+    file: /run/step-ca/ca-key-password
+  provisioner_password:
+    file: /run/step-ca/provisioner-password

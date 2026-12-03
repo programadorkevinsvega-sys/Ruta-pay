@@ -1,0 +1,433 @@
+{
+  "title": "pay-core Redis",
+  "uid": "pay-core-redis",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "description": "Redis, host and allowlisted process monitoring. HTTP application metrics are queried here only when each service owner instruments and scrapes them.",
+  "tags": ["pay-core", "redis", "cache"],
+  "timezone": "browser",
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "DS_LOKI",
+        "type": "datasource",
+        "query": "loki",
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": "${DS_PROMETHEUS}",
+        "query": "label_values(node_uname_info{app=\"redis\"}, host)",
+        "definition": "label_values(node_uname_info{app=\"redis\"}, host)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {}
+      },
+      {
+        "name": "environment",
+        "label": "Environment",
+        "type": "query",
+        "datasource": "${DS_PROMETHEUS}",
+        "query": "label_values(node_uname_info{app=\"redis\"}, environment)",
+        "definition": "label_values(node_uname_info{app=\"redis\"}, environment)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {}
+      },
+      {
+        "name": "app",
+        "label": "Application",
+        "type": "query",
+        "datasource": "${DS_PROMETHEUS}",
+        "query": "label_values(http_requests_total, app)",
+        "definition": "label_values(http_requests_total, app)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {}
+      },
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": "${DS_PROMETHEUS}",
+        "query": "label_values(http_requests_total{app=~\"$app\"}, service)",
+        "definition": "label_values(http_requests_total{app=~\"$app\"}, service)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "title": "Memory used",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "redis_memory_used_bytes{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} used"},
+        {"expr": "redis_memory_used_rss_bytes{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} rss"},
+        {"expr": "redis_memory_max_bytes{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} max"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}
+    },
+    {
+      "title": "Evictions",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(redis_evicted_keys_total{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} evictions/s"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}
+    },
+    {
+      "title": "Connected clients",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "redis_connected_clients{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} connected"},
+        {"expr": "redis_config_maxclients{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} max"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}
+    },
+    {
+      "title": "Rejected and blocked",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(redis_rejected_connections_total{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} rejected/s"},
+        {"expr": "redis_blocked_clients{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} blocked"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}
+    },
+    {
+      "title": "Commands",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(redis_commands_processed_total{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} commands/s"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16}
+    },
+    {
+      "title": "Hit ratio",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(redis_keyspace_hits_total{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}[5m]) / (rate(redis_keyspace_hits_total{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}[5m]) + rate(redis_keyspace_misses_total{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}[5m]))", "legendFormat": "{{host}} hit ratio"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16}
+    },
+    {
+      "title": "CPU",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(redis_used_cpu_sys_total{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} system"},
+        {"expr": "rate(redis_used_cpu_user_total{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} user"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24}
+    },
+    {
+      "title": "Slowlog",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "redis_slowlog_length{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} entries"},
+        {"expr": "redis_latest_fork_seconds{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} latest fork"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24}
+    },
+    {
+      "title": "Export scrape",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "redis_exporter_last_scrape_error{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} scrape error"},
+        {"expr": "redis_exporter_scrape_duration_seconds{app=\"redis\",service=\"redis\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} duration"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 32}
+    },
+    {
+      "title": "Redis logs",
+      "type": "logs",
+      "datasource": "${DS_LOKI}",
+      "targets": [
+        {"expr": "{service=\"redis\",environment=~\"$environment\",host=~\"$host\",component=\"cache\"}", "queryType": "range"}
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true
+      },
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 40}
+    },
+    {
+      "title": "ACL and certificate logs",
+      "type": "logs",
+      "datasource": "${DS_LOKI}",
+      "targets": [
+        {"expr": "{service=\"redis\",environment=~\"$environment\",host=~\"$host\",component=~\"acl-refresh|acl-refresh-timer|certificate-renewal|certificate-renewal-timer\"}", "queryType": "range"}
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true
+      },
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 52}
+    },
+    {
+      "id": 20,
+      "title": "CPU actual",
+      "type": "stat",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "#EAB839", "value": 70}, {"color": "red", "value": 85}]}}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}, "textMode": "value_and_name"},
+      "targets": [{"refId": "A", "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\",host=~\"$host\",environment=~\"$environment\"}[5m])) * 100)", "legendFormat": "CPU"}],
+      "gridPos": {"h": 5, "w": 4, "x": 0, "y": 64}
+    },
+    {
+      "id": 21,
+      "title": "Memoria actual",
+      "type": "stat",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "#EAB839", "value": 75}, {"color": "red", "value": 90}]}}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}, "textMode": "value_and_name"},
+      "targets": [{"refId": "A", "expr": "(1 - (node_memory_MemAvailable_bytes{host=~\"$host\",environment=~\"$environment\"} / node_memory_MemTotal_bytes{host=~\"$host\",environment=~\"$environment\"})) * 100", "legendFormat": "Memoria"}],
+      "gridPos": {"h": 5, "w": 4, "x": 4, "y": 64}
+    },
+    {
+      "id": 22,
+      "title": "Latencia HTTP p95",
+      "type": "stat",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "s", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "#EAB839", "value": 0.3}, {"color": "red", "value": 0.8}]}}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}, "textMode": "value_and_name"},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le, app, service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\"}[5m]))) or vector(0)", "legendFormat": "p95"}],
+      "gridPos": {"h": 5, "w": 4, "x": 8, "y": 64}
+    },
+    {
+      "id": 23,
+      "title": "Request rate",
+      "type": "stat",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}, "textMode": "value_and_name"},
+      "targets": [{"refId": "A", "expr": "sum(rate(http_requests_total{app=~\"$app\",service=~\"$service\"}[5m])) or vector(0)", "legendFormat": "requests/s"}],
+      "gridPos": {"h": 5, "w": 4, "x": 12, "y": 64}
+    },
+    {
+      "id": 24,
+      "title": "Error rate 5xx",
+      "type": "stat",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "#EAB839", "value": 1}, {"color": "red", "value": 5}]}}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}, "textMode": "value_and_name"},
+      "targets": [{"refId": "A", "expr": "100 * sum(rate(http_requests_total{app=~\"$app\",service=~\"$service\",code=~\"5..\"}[5m])) / clamp_min(sum(rate(http_requests_total{app=~\"$app\",service=~\"$service\"}[5m])), 1e-9) or vector(0)", "legendFormat": "5xx"}],
+      "gridPos": {"h": 5, "w": 4, "x": 16, "y": 64}
+    },
+    {
+      "id": 25,
+      "title": "Uso de disco /",
+      "type": "stat",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "#EAB839", "value": 80}, {"color": "red", "value": 90}]}}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}, "textMode": "value_and_name"},
+      "targets": [{"refId": "A", "expr": "100 - (node_filesystem_avail_bytes{host=~\"$host\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\",environment=~\"$environment\"} * 100 / node_filesystem_size_bytes{host=~\"$host\",mountpoint=\"/\",fstype!~\"tmpfs|overlay\",environment=~\"$environment\"})", "legendFormat": "/"}],
+      "gridPos": {"h": 5, "w": 4, "x": 20, "y": 64}
+    },
+    {
+      "id": 100,
+      "title": "2. Recursos del servidor",
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 69}
+    },
+    {
+      "id": 26,
+      "title": "CPU usage %",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "custom": {"fillOpacity": 18, "lineWidth": 2}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "100 - (avg by(instance) (rate(node_cpu_seconds_total{mode=\"idle\",host=~\"$host\",environment=~\"$environment\"}[5m])) * 100)", "legendFormat": "{{instance}}"}],
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 70}
+    },
+    {
+      "id": 27,
+      "title": "Memoria usage %",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "custom": {"fillOpacity": 18, "lineWidth": 2}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "(1 - (node_memory_MemAvailable_bytes{host=~\"$host\",environment=~\"$environment\"} / node_memory_MemTotal_bytes{host=~\"$host\",environment=~\"$environment\"})) * 100", "legendFormat": "{{host}}"}],
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 70}
+    },
+    {
+      "id": 28,
+      "title": "Load average",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "short", "custom": {"fillOpacity": 15, "lineWidth": 2}}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "node_load1{host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "1m"},
+        {"refId": "B", "expr": "node_load5{host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "5m"},
+        {"refId": "C", "expr": "node_load15{host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "15m"}
+      ],
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 70}
+    },
+    {
+      "id": 29,
+      "title": "Memoria detallada",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "bytes", "custom": {"fillOpacity": 15, "lineWidth": 2}}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "node_memory_MemTotal_bytes{host=~\"$host\",environment=~\"$environment\"} - node_memory_MemAvailable_bytes{host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "Usada"},
+        {"refId": "B", "expr": "node_memory_MemAvailable_bytes{host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "Disponible"},
+        {"refId": "C", "expr": "node_memory_Cached_bytes{host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "Cache"},
+        {"refId": "D", "expr": "node_memory_Buffers_bytes{host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "Buffers"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 78}
+    },
+    {
+      "id": 30,
+      "title": "Red RX / TX",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "binBps", "custom": {"fillOpacity": 12, "lineWidth": 2}}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "rate(node_network_receive_bytes_total{host=~\"$host\",device!~\"lo|veth.*|br.*|docker.*\",environment=~\"$environment\"}[5m])", "legendFormat": "RX {{device}}"},
+        {"refId": "B", "expr": "rate(node_network_transmit_bytes_total{host=~\"$host\",device!~\"lo|veth.*|br.*|docker.*\",environment=~\"$environment\"}[5m])", "legendFormat": "TX {{device}}"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 78}
+    },
+    {
+      "id": 31,
+      "title": "Uso de disco por mountpoint",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "custom": {"fillOpacity": 18, "lineWidth": 2}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "100 - (node_filesystem_avail_bytes{host=~\"$host\",fstype!~\"tmpfs|overlay|squashfs\",environment=~\"$environment\"} * 100 / node_filesystem_size_bytes{host=~\"$host\",fstype!~\"tmpfs|overlay|squashfs\",environment=~\"$environment\"})", "legendFormat": "{{mountpoint}}"}],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 86}
+    },
+    {
+      "id": 32,
+      "title": "I/O de disco",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "binBps", "custom": {"fillOpacity": 12, "lineWidth": 2}}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "rate(node_disk_read_bytes_total{host=~\"$host\",device!~\"loop.*|ram.*\",environment=~\"$environment\"}[5m])", "legendFormat": "Read {{device}}"},
+        {"refId": "B", "expr": "rate(node_disk_written_bytes_total{host=~\"$host\",device!~\"loop.*|ram.*\",environment=~\"$environment\"}[5m])", "legendFormat": "Write {{device}}"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 86}
+    },
+    {
+      "id": 101,
+      "title": "3. Procesos monitorizados",
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 94}
+    },
+    {
+      "id": 33,
+      "title": "Top procesos por CPU (allowlist)",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "custom": {"fillOpacity": 20}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "topk(10, sum by(groupname) (rate(namedprocess_namegroup_cpu_seconds_total{app=\"redis\",service=\"process-exporter\",host=~\"$host\",environment=~\"$environment\",mode=\"user\"}[5m])) * 100)", "legendFormat": "{{groupname}}"}],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 95}
+    },
+    {
+      "id": 34,
+      "title": "Top procesos por memoria residente (allowlist)",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "bytes", "custom": {"fillOpacity": 20}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "topk(10, sum by(groupname) (namedprocess_namegroup_memory_bytes{app=\"redis\",service=\"process-exporter\",host=~\"$host\",environment=~\"$environment\",memtype=\"resident\"}))", "legendFormat": "{{groupname}}"}],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 95}
+    },
+    {
+      "id": 102,
+      "title": "4. Aplicaciones y servicios HTTP",
+      "type": "row",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 103}
+    },
+    {
+      "id": 35,
+      "title": "Latencia HTTP p50 / p95 / p99",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "s", "custom": {"fillOpacity": 12, "lineWidth": 2}}, "overrides": []},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.50, sum by (le, app, service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\"}[5m])))", "legendFormat": "p50 {{app}}/{{service}}"},
+        {"refId": "B", "expr": "histogram_quantile(0.95, sum by (le, app, service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\"}[5m])))", "legendFormat": "p95 {{app}}/{{service}}"},
+        {"refId": "C", "expr": "histogram_quantile(0.99, sum by (le, app, service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\"}[5m])))", "legendFormat": "p99 {{app}}/{{service}}"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 104}
+    },
+    {
+      "id": 36,
+      "title": "Request rate por servicio",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "reqps", "custom": {"fillOpacity": 15, "lineWidth": 2}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum by(app, service) (rate(http_requests_total{app=~\"$app\",service=~\"$service\"}[5m]))", "legendFormat": "{{app}} / {{service}}"}],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 104}
+    },
+    {
+      "id": 37,
+      "title": "Errores HTTP 5xx por servicio",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "reqps", "custom": {"fillOpacity": 15, "lineWidth": 2}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum by(app, service) (rate(http_requests_total{app=~\"$app\",service=~\"$service\",code=~\"5..\"}[5m]))", "legendFormat": "{{app}} / {{service}}"}],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 112}
+    },
+    {
+      "id": 38,
+      "title": "CPU de procesos de aplicaciones",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "percent", "custom": {"fillOpacity": 18, "lineWidth": 2}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum by(app, service) (rate(process_cpu_seconds_total{app=~\"$app\",service=~\"$service\"}[5m])) * 100", "legendFormat": "{{app}} / {{service}}"}],
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 112}
+    },
+    {
+      "id": 39,
+      "title": "Memoria residente de procesos de aplicaciones",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "fieldConfig": {"defaults": {"unit": "bytes", "custom": {"fillOpacity": 18, "lineWidth": 2}}, "overrides": []},
+      "targets": [{"refId": "A", "expr": "sum by(app, service) (process_resident_memory_bytes{app=~\"$app\",service=~\"$service\"})", "legendFormat": "{{app}} / {{service}}"}],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 120}
+    }
+  ]
+}

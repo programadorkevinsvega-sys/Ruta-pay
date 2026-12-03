@@ -1,0 +1,29 @@
+[Unit]
+Description=pay-core native NATS JetStream server (single node)
+After=network-online.target nats-secrets-refresh.service nats-vpc-firewall.service
+Wants=network-online.target
+Requires=nats-secrets-refresh.service nats-vpc-firewall.service
+
+[Service]
+Type=simple
+User=nats
+Group=nats
+ExecStartPre=/usr/local/bin/nats-server -t -c /etc/pay-core/nats/nats.conf
+ExecStart=/usr/local/bin/nats-server -c /etc/pay-core/nats/nats.conf
+Restart=on-failure
+RestartSec=3s
+LimitNOFILE=65536
+MemoryMax=2G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/etc/pay-core/nats /etc/pay-core/credentials/nats
+ReadWritePaths=/var/lib/nats
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

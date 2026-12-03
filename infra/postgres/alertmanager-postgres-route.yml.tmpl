@@ -1,0 +1,20 @@
+route:
+  routes:
+    - matchers:
+        - alertname="PostgreSQLDataDiskUsageOver90"
+      receiver: postgres-disk-resend
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+
+receivers:
+  - name: postgres-disk-resend
+    email_configs:
+      - to: ${POSTGRES_ALERT_TO}
+        from: ${POSTGRES_ALERT_FROM}
+        smarthost: smtp.resend.com:465
+        auth_username: resend
+        auth_password_file: ${POSTGRES_RESEND_API_KEY_FILE}
+        require_tls: true
+        force_implicit_tls: true
+        send_resolved: true

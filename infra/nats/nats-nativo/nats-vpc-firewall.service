@@ -1,0 +1,14 @@
+[Unit]
+Description=pay-core private VPC access for native NATS
+After=network-pre.target
+Before=nats-native.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/pay-core/nats/nats.env
+ExecStart=/usr/local/sbin/pay-core-nats-vpc-firewall add
+ExecStop=/usr/local/sbin/pay-core-nats-vpc-firewall remove
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

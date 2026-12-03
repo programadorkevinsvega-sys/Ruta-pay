@@ -1,0 +1,25 @@
+services:
+  postgres-node-exporter:
+    image: quay.io/prometheus/node-exporter:v1.12.1
+    container_name: pay-core-postgres-node-exporter
+    user: "65534:65534"
+    network_mode: host
+    command:
+      - --web.listen-address=${PROMETHEUS_BIND_ADDRESS:?set PROMETHEUS_BIND_ADDRESS}:9100
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --collector.textfile.directory=/textfile
+    volumes:
+      - /:/host:ro,rslave
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /var/lib/node_exporter/textfile_collector:/textfile:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

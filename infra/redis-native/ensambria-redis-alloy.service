@@ -1,0 +1,31 @@
+[Unit]
+Description=pay-core Redis journal delivery to Loki with Grafana Alloy
+After=network-online.target systemd-journald.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pay-core-redis-alloy
+Group=pay-core-redis-alloy
+SupplementaryGroups=adm systemd-journal
+EnvironmentFile=/etc/pay-core/redis/monitoring/alloy.env
+ExecStart=/usr/local/bin/pay-core-redis-alloy run --storage.path=/var/lib/pay-core-redis-alloy /etc/pay-core/redis/monitoring/alloy-redis.alloy
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+StateDirectory=pay-core-redis-alloy
+StateDirectoryMode=0750
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadOnlyPaths=/var/log/journal /etc/pay-core/redis/monitoring /etc/pay-core/credentials/redis
+
+[Install]
+WantedBy=multi-user.target

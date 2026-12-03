@@ -1,0 +1,11 @@
+[Unit]
+Description=Renueva el certificado mTLS de la VM pay-core
+After=network-online.target docker.service pay-core-step-ca.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pay-core-renew-vm-cert
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pay-core-renew-vm-cert
