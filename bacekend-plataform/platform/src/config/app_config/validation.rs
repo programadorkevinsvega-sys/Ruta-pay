@@ -32,13 +32,14 @@ pub(super) fn validate_config(config: &AppConfig) -> Result<(), ConfigError> {
         });
     }
     let has_username = !config.nats_username.trim().is_empty();
+    let username_is_whitespace =
+        !config.nats_username.is_empty() && config.nats_username.trim().is_empty();
     let has_password = !config.nats_password.is_empty();
     if !validate_nats_url(&config.nats_url)
+        || username_is_whitespace
         || (has_username != has_password)
         || (!config.require_mtls && (!has_username || config.nats_password.len() < 32))
-        || (config.require_mtls
-            && has_username
-            && (config.nats_username.trim().is_empty() || config.nats_password.len() < 32))
+        || (config.require_mtls && has_username && config.nats_password.len() < 32)
     {
         return Err(ConfigError::InvalidValue {
             variable: "PLATFORM_NATS_URL",
