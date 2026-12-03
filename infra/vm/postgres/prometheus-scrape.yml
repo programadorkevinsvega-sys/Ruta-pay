@@ -1,0 +1,25 @@
+scrape_configs:
+  - job_name: pay-core-postgres-node
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    honor_labels: true
+    static_configs:
+      - targets:
+          - postgres.tail4eafc5.ts.net:9100
+        labels:
+          app: postgres
+          service: node-exporter
+          environment: staging
+          host: postgres
+
+  - job_name: pay-core-postgres-processes
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          - postgres.tail4eafc5.ts.net:9256
+        labels:
+          app: postgres
+          service: process-exporter
+          environment: staging
+          host: postgres

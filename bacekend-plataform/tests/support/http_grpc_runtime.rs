@@ -46,6 +46,7 @@ pub async fn start_runtime_with_pool(database_pool: PgPool) -> RuntimeFixture {
     let runtime_task = tokio::spawn(platform_runtime::module_config::serve(
         runtime_listener,
         platform_runtime::module_config::RuntimeModuleDependencies {
+            read_pool: database_pool.clone(),
             pool: database_pool,
             redis: redis_manager,
             redis_client,

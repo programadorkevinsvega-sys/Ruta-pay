@@ -11,6 +11,7 @@ use crate::domain::catalog::CatalogError;
 #[derive(Clone)]
 pub struct CatalogService {
     pool: PgPool,
+    read_pool: PgPool,
 }
 
 pub struct PublishPriceVersionCommand<'a> {
@@ -26,8 +27,8 @@ pub struct PublishPriceVersionCommand<'a> {
 }
 
 impl CatalogService {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, read_pool: PgPool) -> Self {
+        Self { pool, read_pool }
     }
 }
 

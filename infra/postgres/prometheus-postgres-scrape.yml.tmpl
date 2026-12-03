@@ -1,0 +1,25 @@
+scrape_configs:
+  - job_name: pay-core-postgres-node
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    honor_labels: true
+    static_configs:
+      - targets:
+          - "__POSTGRES_PROMETHEUS_BIND_ADDRESS__:9100"
+        labels:
+          app: postgres
+          service: node-exporter
+          environment: "__POSTGRES_ENVIRONMENT__"
+          host: "__POSTGRES_HOST_LABEL__"
+
+  - job_name: pay-core-postgres-processes
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          - "__POSTGRES_PROMETHEUS_BIND_ADDRESS__:9256"
+        labels:
+          app: postgres
+          service: process-exporter
+          environment: "__POSTGRES_ENVIRONMENT__"
+          host: "__POSTGRES_HOST_LABEL__"

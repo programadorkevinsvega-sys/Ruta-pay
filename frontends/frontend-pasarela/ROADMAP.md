@@ -59,6 +59,8 @@ No se introducen accesos directos del navegador a PostgreSQL, Redis, NATS, gRPC,
 
 ## Fase 4 — Credenciales, webhooks e integraciones
 
+El panel de credenciales todavía no existe. El registro estático de cuentas Wompi que el backend carga actualmente desde AWS es transitorio y no cuenta como configuración tenant desde UI ni como aceptación de esta fase. El detalle del desfase y el camino de migración están en el [README del backend de pasarelas](../../bacekend-pasarela/README.md) y su [roadmap de credenciales](../../bacekend-pasarela/ROADMAP.md).
+
 - [ ] Administrar API Keys test/live con creación y visualización del secreto una sola vez, scopes explícitos, copia segura y revocación.
 - [ ] Configurar URL de webhook del comercio y consultar eventos, intentos, fallos y reenvíos que permita la API.
 - [ ] Configurar cuentas de proveedor a través de plataforma; enviar secretos en transporte seguro y descartarlos de estado, logs y analítica al terminar.

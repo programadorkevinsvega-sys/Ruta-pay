@@ -12,6 +12,7 @@ use crate::{
 #[derive(Clone)]
 pub struct TenantService {
     pool: PgPool,
+    read_pool: PgPool,
     identity: Arc<dyn IdentityAccessPort>,
 }
 
@@ -36,8 +37,12 @@ pub struct RegisterTenantCommand<'a> {
 }
 
 impl TenantService {
-    pub fn new(pool: PgPool, identity: Arc<dyn IdentityAccessPort>) -> Self {
-        Self { pool, identity }
+    pub fn new(pool: PgPool, read_pool: PgPool, identity: Arc<dyn IdentityAccessPort>) -> Self {
+        Self {
+            pool,
+            read_pool,
+            identity,
+        }
     }
 
     pub async fn register(
@@ -95,7 +100,7 @@ impl TenantService {
             .identity
             .authorize_operator(token, csrf_token, "tenants.read", correlation_id)
             .await?;
-        persistence::list_tenants(&self.pool, actor_id, query, limit, offset)
+        persistence::list_tenants(&self.read_pool, actor_id, query, limit, offset)
             .await
             .map_err(TenantServiceError::Database)
     }

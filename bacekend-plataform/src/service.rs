@@ -16,7 +16,7 @@ use tokio::sync::watch;
 use tonic::transport::Endpoint;
 
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let config = match AppConfig::from_env() {
+    let config = match AppConfig::load().await {
         Ok(config) => config,
         Err(error) => {
             eprintln!(
@@ -47,15 +47,21 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::io::Error::other("telemetry initialization failed")
     })?;
     let metrics_handle = metrics::install_recorder()?;
-    let database_pool = dependencies::connect_database(&config).await?;
+    let database_pools = dependencies::connect_databases(&config).await?;
+    let database_pool = database_pools.writer;
+    let database_read_pool = database_pools.reader;
     let (redis_client, redis_manager) = dependencies::connect_redis(&config).await?;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let event_task = tokio::spawn(platform_runtime::event_workers::run(
+    let event_task = tokio::spawn(platform_runtime::event_workers::run_with_gateway_signing(
         database_pool.clone(),
         redis_client.clone(),
         config.nats_url.clone(),
         config.nats_username.clone(),
         config.nats_password.clone(),
+        platform_runtime::event_workers::GatewaySigningCredentials {
+            request_signing_key: config.gateway_request_signing_key.clone(),
+            request_signing_key_id: config.gateway_request_signing_key_id.clone(),
+        },
         shutdown_rx.clone(),
     ));
     let runtime_listener = bind_listener(config.grpc_addr, "platform_runtime", "bind_grpc").await?;
@@ -68,6 +74,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         runtime_listener,
         platform_runtime::module_config::RuntimeModuleDependencies {
             pool: database_pool,
+            read_pool: database_read_pool,
             redis: redis_manager,
             redis_client,
             identity_client: identity_module_client,

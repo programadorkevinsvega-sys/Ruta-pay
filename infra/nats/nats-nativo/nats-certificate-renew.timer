@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily check for NATS mTLS certificate renewal
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+AccuracySec=30m
+Unit=nats-certificate-renew.service
+
+[Install]
+WantedBy=timers.target

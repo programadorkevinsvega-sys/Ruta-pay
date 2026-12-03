@@ -14,7 +14,7 @@ Una sola API para Wompi, Bold y proveedores habilitados, con webhooks verificado
 
 </div>
 
-> **Estado del repositorio (verificado 2026-11-03):** el backend de plataforma tiene integradas en `main` sus Fases 0–3 locales: runtime/observabilidad, identidad/tenants, catálogo y entitlements. Las auditorías de Fases 0 y 1 conservan brechas abiertas; el producto completo, el backend de pasarelas y los flujos de pago/webhooks siguen en desarrollo. No se anuncia una capacidad como disponible solo por existir un contrato o cliente interno. Ver [PROJECT_STATUS.md](PROJECT_STATUS.md) y los roadmaps de cada componente.
+> **Estado del código (revisado 2026-12-03):** hay código integrado para identidad, catálogo/entitlements, realtime y un slice parcial de pagos/billing de plataforma. El backend de pasarelas verifica callbacks Wompi y reconcilia transacciones, pero no ofrece todavía el flujo completo de cobro ni el almacén de credenciales por tenant. El frontend tenant implementa onboarding y realtime; pagos y configuración de pasarelas siguen pendientes. Esta revisión es del checkout `infra/reuse-shared-step-ca` (`4bc4a2a`), no una declaración de CI, despliegue o cierre de fase. Ver [PROJECT_STATUS.md](PROJECT_STATUS.md) y los roadmaps de cada componente.
 
 ## ¿Qué es Payvia?
 
@@ -46,7 +46,7 @@ flowchart LR
     Platform[Backend plataforma<br/>monolito modular Rust]
     PlatformProviders[Adapters propios<br/>Wompi · Factus · Resend]
     Gateway[Backend pasarelas<br/>monolito modular Rust]
-    Vault[gateway_credentials<br/>vault de credenciales]
+    Credentials[gateway_credentials<br/>secret manager externo]
     Provider[Wompi / Bold / otros]
     PG[(PostgreSQL<br/>schemas por módulo)]
     NATS[NATS JetStream<br/>Outbox]
@@ -57,7 +57,7 @@ flowchart LR
     Platform -->|gRPC autenticado + concesión| Gateway
     Platform -->|HTTPS API/callback de cuenta Payvia| PlatformProviders
     PlatformProviders -->|Wompi · Factus · Resend| Provider
-    Gateway -->|gRPC interno autenticado| Vault
+    Gateway -->|gRPC interno autenticado| Credentials
     Gateway -->|API y callbacks| Provider
     Platform --> PG
     Gateway --> PG
@@ -85,7 +85,9 @@ gRPC es para consultas y comandos que requieren una respuesta inmediata; el mód
 
 ## Credenciales de pasarela por tenant
 
-El comercio configura su cuenta en `frontends/frontend-pasarela`; el browser envía el secreto una sola vez al BFF de plataforma, que autoriza la operación y lo remite cifrado por mTLS/gRPC al módulo `gateway_credentials` del backend de pasarelas. Este módulo liga cada credencial a tenant, proveedor, cuenta y entorno, persiste solo ciphertext con cifrado autenticado envelope y obtiene la clave maestra de KMS/secret manager externo. El adapter correspondiente recibe el secreto en memoria solo para una operación autorizada. La plataforma no lo almacena, los adapters no duplican el almacenamiento y las APIs de lectura nunca lo vuelven a entregar.
+**Diseño objetivo, todavía no disponible en el panel:** el comercio ingresará sus propias credenciales; el browser las enviará una sola vez al BFF de plataforma, que autorizará y reenviará el comando por mTLS/gRPC a `gateway_credentials` en el backend de pasarelas. Ese módulo debe guardar ciphertext ligado a tenant, proveedor, cuenta y entorno; KMS/Secrets Manager protege la clave maestra, no almacena los registros de credenciales de cada tenant. La plataforma no persiste el secreto y ninguna API de lectura lo devuelve.
+
+**Estado actual del checkout:** el proceso de pasarelas carga un registro estático `wompi_accounts` desde `GATEWAY_WOMPI_ACCOUNTS_JSON`, configurado fuera de AWS y Git; hoy incluye credenciales asociadas a tenants. Es un bootstrap transitorio requerido por callbacks/reconciliación, no el diseño aprobado ni una función disponible en el panel. `GATEWAY_APP_SECRET_ID` se reserva para claves operativas de servicio. El flujo `gateway_credentials` aún no está implementado. Las credenciales de la cuenta Wompi propia de Payvia para cobrar suscripciones son distintas y sí son secretos de despliegue de plataforma.
 
 Rotación, revocación y cambios producen auditoría/eventos con referencias opacas y estado, nunca el secreto ni ciphertext. Los tests deben cubrir cifrado/descifrado, rotación, aislamiento tenant/entorno, acceso de adapter permitido/denegado y ausencia de secretos en DB en claro, NATS, logs, trazas, errores y navegador. La implementación está pendiente.
 

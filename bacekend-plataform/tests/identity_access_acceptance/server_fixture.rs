@@ -54,6 +54,7 @@ impl ServerFixture {
         let grpc_task = tokio::spawn(platform_runtime::module_config::serve(
             grpc_listener,
             platform_runtime::module_config::RuntimeModuleDependencies {
+                read_pool: grpc_pool.clone(),
                 pool: grpc_pool,
                 redis: redis_manager.clone(),
                 redis_client,

@@ -1,0 +1,23 @@
+[Unit]
+Description=pay-core native Redis cache
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=notify
+User=redis
+Group=redis
+ExecStart=/usr/bin/redis-server /etc/redis/pay-core.conf
+Restart=on-failure
+RestartSec=3s
+LimitNOFILE=65536
+MemoryMax=10G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/redis /var/log/redis
+ReadOnlyPaths=/etc/redis /etc/pay-core/credentials/redis
+
+[Install]
+WantedBy=multi-user.target

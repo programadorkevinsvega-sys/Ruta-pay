@@ -55,7 +55,7 @@ Modelar errores tipados por firma inválida, replay, capacidad no soportada, den
 - Solo el adapter del proveedor correspondiente puede solicitar el secreto requerido para una operación con scope vigente; la respuesta se mantiene en memoria, nunca se devuelve al frontend y nunca pasa por NATS/Outbox.
 - Los eventos opcionales de cambio publican únicamente identificadores opacos, tenant, provider, environment, versión y estado (sin secret, ciphertext, longitud ni huella reutilizable).
 - Los errores para el usuario confirman resultado/estado sin revelar si un secreto específico existe, su contenido o detalles criptográficos.
-- El transporte de configuración desde plataforma usa mTLS y un scope de escritura explícito; el vault valida que tenant, provider, account y ambiente coincidan con la concesión firmada.
+- El transporte de configuración desde plataforma usa mTLS y un scope de escritura explícito; el almacén cifrado valida que tenant, provider, account y ambiente coincidan con la concesión firmada.
 
 Por fase/subfase, documentar y probar la matriz PostgreSQL/migración, REST/BFF, gRPC, autorización concesión, Redis, JetStream/Outbox, realtime/recuperación, errores y sandbox. Probar integraciones reales contra servicios aislados y sandbox oficial; no usar mocks/stubs/fixtures para declarar aceptación. Reinicios solo sobre infraestructura de desarrollo identificada previamente. No declarar cerrada una fase con bloqueo o verificación no ejecutada.
 

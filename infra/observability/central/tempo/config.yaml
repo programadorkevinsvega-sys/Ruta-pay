@@ -1,0 +1,127 @@
+multitenancy_enabled: false
+stream_over_http_enabled: true
+
+server:
+  http_listen_address: 127.0.0.1
+  http_listen_port: 3200
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9097
+  log_level: info
+  log_format: json
+  http_server_read_timeout: 30s
+  http_server_write_timeout: 60s
+  grpc_server_max_recv_msg_size: 16777216
+  grpc_server_max_send_msg_size: 16777216
+
+memberlist:
+  bind_port: 7946
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 127.0.0.1:4327
+        http:
+          endpoint: 127.0.0.1:4328
+
+live_store:
+  wal:
+    path: /var/lib/tempo/live-store/traces
+  shutdown_marker_dir: /var/lib/tempo/live-store/shutdown-marker
+  complete_block_timeout: 15m
+  partition_ring:
+    kvstore:
+      store: inmemory
+
+block_builder:
+  wal:
+    path: /var/lib/tempo/block-builder/wal
+  consume_cycle_duration: 5m
+  block:
+    max_block_bytes: 536870912 # 512 MiB
+
+backend_scheduler:
+  local_work_path: /var/lib/tempo/scheduler
+  backend_flush_interval: 1m
+  maintenance_interval: 1m
+  job_timeout: 30s
+  provider:
+    compaction:
+      compaction:
+        block_retention: 168h
+        compaction_window: 1h
+        max_block_bytes: 10737418240 # 10 GiB
+      max_input_blocks: 4
+      min_input_blocks: 2
+      min_cycle_interval: 30s
+
+backend_worker:
+  compaction:
+    block_retention: 168h
+    compaction_window: 1h
+    max_block_bytes: 10737418240 # 10 GiB
+  finish_on_shutdown_timeout: 30s
+
+metrics_generator:
+  ring:
+    kvstore:
+      store: inmemory
+  processor:
+    service_graphs:
+      dimensions:
+        - deployment.environment
+        - service.namespace
+        - http.request.method
+        - http.response.status_code
+      max_items: 10000
+    span_metrics:
+      dimensions:
+        - service.name
+        - service.version
+        - deployment.environment
+        - service.namespace
+        - http.request.method
+        - http.response.status_code
+        - http.route
+  storage:
+    path: /var/lib/tempo/generator/wal
+    remote_write:
+      - url: http://127.0.0.1:9090/api/v1/write
+        send_exemplars: true
+
+querier:
+  max_concurrent_queries: 10
+  frontend_worker:
+    frontend_address: 127.0.0.1:9097
+
+query_frontend:
+  search:
+    concurrent_jobs: 200
+    target_bytes_per_job: 104857600 # 100 MiB
+  max_retries: 2
+
+overrides:
+  defaults:
+    metrics_generator:
+      processors:
+        - service-graphs
+        - span-metrics
+    ingestion:
+      max_traces_per_user: 0
+      rate_limit_bytes: 15000000
+      burst_size_bytes: 20000000
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/lib/tempo/wal
+    local:
+      path: /var/lib/tempo/blocks
+    pool:
+      max_workers: 64
+      queue_depth: 5000
+
+usage_report:
+  reporting_enabled: false

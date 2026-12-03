@@ -10,7 +10,7 @@
 
 ADR-0010 dejó el Payment Intent inicial en estado `created` y sin intentos ni transacciones. Fase 4 asigna a plataforma el ownership del ciclo de negocio para cobros de compradores de los tenants, mientras el backend de pasarelas es dueño de la ejecución del protocolo de cada proveedor y de la verificación criptográfica de sus callbacks.
 
-Las decisiones B-EC-07..13 siguen sin aprobación. El backend de pasarelas implementa un ingress Wompi con checksum oficial, publicación HMAC firmada y un worker durable de consulta por ID de transacción; plataforma valida el envelope, aplica eventos o abre reconciliación y consume resultados firmados. No existe todavía operación saliente para crear un cobro, vault/cifrado de credenciales ni aceptación oficial en Sandbox. La exigencia mTLS puede activarse por configuración (`PAYVIA_REQUIRE_MTLS=true`); la identidad/grants por comando de Fase 5 siguen pendientes.
+Las decisiones B-EC-07..13 siguen sin aprobación. El backend de pasarelas implementa un ingress Wompi con checksum oficial, publicación HMAC firmada y un worker durable de consulta por ID de transacción; plataforma valida el envelope, aplica eventos o abre reconciliación y consume resultados firmados. No existe todavía operación saliente para crear un cobro, almacén cifrado de credenciales ni aceptación oficial en Sandbox. La exigencia mTLS puede activarse por configuración (`PAYVIA_REQUIRE_MTLS=true`); la identidad/grants por comando de Fase 5 siguen pendientes.
 
 ## Decisiones técnicas
 

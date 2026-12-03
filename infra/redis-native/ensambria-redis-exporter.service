@@ -1,0 +1,21 @@
+[Unit]
+Description=pay-core Redis Prometheus exporter
+Requires=redis-native.service
+After=redis-native.service
+
+[Service]
+Type=simple
+User=redis
+Group=redis
+ExecStart=/usr/bin/prometheus-redis-exporter --redis.addr=rediss://redis.tail4eafc5.ts.net:6379 --redis.user=pay-core-redis-exporter --redis.password-file=/etc/pay-core/redis/exporter.password --web.listen-address=100.83.115.18:9121 --tls-ca-cert-file=/etc/pay-core/credentials/redis/ca-bundle.crt --tls-client-cert-file=/etc/pay-core/credentials/redis/exporter-client/client.crt --tls-client-key-file=/etc/pay-core/credentials/redis/exporter-client/client.key
+Restart=on-failure
+RestartSec=3s
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/pay-core/credentials/redis /etc/pay-core/redis
+
+[Install]
+WantedBy=multi-user.target

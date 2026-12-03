@@ -1,0 +1,26 @@
+[Unit]
+Description=pay-core Redis VM node_exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=redis-node-exporter
+Group=redis-node-exporter
+ExecStart=/usr/local/bin/node_exporter --web.listen-address=REDIS_EXPORTER_BIND_ADDRESS:REDIS_NODE_EXPORTER_PORT --web.config.file=/etc/pay-core/redis/monitoring/node-exporter-web.yml
+Restart=on-failure
+RestartSec=3s
+MemoryMax=128M
+TasksMax=64
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/etc/pay-core/redis/monitoring/node-exporter-web.yml /etc/pay-core/credentials/redis/metrics/node-exporter.crt /etc/pay-core/credentials/redis/metrics/node-exporter.key
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

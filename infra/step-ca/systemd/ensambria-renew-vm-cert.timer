@@ -1,0 +1,13 @@
+[Unit]
+Description=Verifica y renueva el certificado mTLS de la VM pay-core diariamente
+Requires=pay-core-renew-vm-cert.service
+
+[Timer]
+# Ejecutar diariamente a las 03:00 con hasta 1 hora de jitter para
+# evitar que múltiples VMs golpeen step-ca al mismo tiempo.
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=3600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

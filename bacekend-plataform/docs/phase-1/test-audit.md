@@ -37,6 +37,7 @@ El inventario estático de `AppConfig::from_env` identifica estas variables y re
 | Variable | Regla implementada | Escenarios automatizados / pendientes |
 |---|---|---|
 | `PLATFORM_DATABASE_URL` | Obligatoria; URL PostgreSQL con host, usuario y password; bloquea parámetros `password`/`sslpassword` y valores de query >32 caracteres | Positivo PostgreSQL; negativos de esquema, host/usuario/password ausentes, query sensible y longitud |
+| `PLATFORM_DATABASE_READ_URL` | Opcional en desarrollo; obligatoria en producción, distinta de `PLATFORM_DATABASE_URL` y con `sslmode=verify-full` + `sslrootcert`/`sslcert`/`sslkey`; el runtime verifica `pg_is_in_recovery()` en producción | Positivo en producción con réplica distinta; negativos ausente, igual al primario, TLS incompleto y URL inválida en desarrollo |
 | `PLATFORM_REDIS_URL` | Obligatoria; `redis`/`rediss`, host y password; sin query/fragment | Positivos ambos esquemas; negativos password ausente, esquema, query y fragment |
 | `PLATFORM_NATS_URL` | Opcional con default local; `nats`/`tls`, host, sin credenciales/query/fragment | Positivos ambos esquemas; negativos de esquema, credenciales embebidas, query y fragment |
 | `NATS_USER` | Obligatoria, no vacía/solo espacios | Validación vacía/espacios añadida |
