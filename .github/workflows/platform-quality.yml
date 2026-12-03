@@ -201,6 +201,7 @@ jobs:
           exit 1
       - name: Start authenticated JetStream for acceptance tests
         run: |
+          umask 077
           cat > "$RUNNER_TEMP/nats.conf" <<EOF
           port: 4222
           jetstream { store_dir: /data }
@@ -237,6 +238,15 @@ jobs:
           done
           docker logs payvia-shared-infra-nats-1
           exit 1
+      - name: Provision ephemeral Outbox recovery stream
+        run: |
+          docker run --rm --network host --entrypoint nats \
+            natsio/nats-box:0.20.2@sha256:5162fca0f56ebe6f78e612e1ded143ce978e088393476033020e6251358dba6f \
+            --server nats://127.0.0.1:4222 --user "$NATS_USER" --password "$NATS_PASSWORD" \
+            stream add PAYVIA_PLATFORM_EVENTS_ACCEPTANCE \
+            --subjects "payvia.platform.events.acceptance.v1.>" \
+            --retention limits --storage file --replicas 1 --max-age 24h \
+            --max-msgs 10000 --max-bytes 64MiB --max-msg-size 1MiB --defaults
       - name: Enforce Rust source file line limit
         shell: bash
         run: |
