@@ -27,6 +27,12 @@ pub async fn verify(context: TenantOutboxRecoveryContext<'_>) {
         created_tenant_id,
         captured_events,
     } = context;
+    sqlx::query(
+        "UPDATE tenant_registry.outbox_events SET available_at=now()+interval '1 hour' WHERE published_at IS NULL",
+    )
+    .execute(migration_pool)
+    .await
+    .expect("existing tenant Outbox events are deferred for isolated retry acceptance");
     let failed_event_id = Uuid::new_v4();
     let failed_aggregate_id = Uuid::new_v4();
     let failed_correlation_id = "corr_jetstream_publish_retry";
