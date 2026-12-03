@@ -10,10 +10,25 @@ pub(super) async fn migrate() -> Result<(), &'static str> {
         .ok()
         .filter(|value| !value.trim().is_empty())
         .ok_or("platform_migration_database_url_missing")?;
-    let runtime_database_url = env::var("PLATFORM_DATABASE_URL")
+    let runtime_database_url = match env::var("PLATFORM_DATABASE_URL")
         .ok()
         .filter(|value| !value.trim().is_empty())
-        .ok_or("platform_database_url_missing")?;
+    {
+        Some(url) => url,
+        None => match env::var("POSTGRES_SECRET_ID")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        {
+            Some(secret_id) => {
+                let (writer_url, _) =
+                    payvia_platform_core::config::aws_secrets::load_postgres_urls(&secret_id)
+                        .await
+                        .map_err(|_| "platform_database_url_missing")?;
+                writer_url
+            }
+            None => return Err("platform_database_url_missing"),
+        },
+    };
     let runtime_role = env::var("PLATFORM_RUNTIME_DB_ROLE")
         .ok()
         .filter(|value| !value.trim().is_empty())

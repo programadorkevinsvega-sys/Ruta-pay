@@ -1,0 +1,290 @@
+name: Deploy Backends to Staging VMs (Binary + systemd)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'bacekend-plataform/**'
+      - 'bacekend-pasarela/**'
+      - '.github/workflows/deploy-staging.yml'
+  workflow_dispatch:
+    inputs:
+      service:
+        description: 'Servicio a compilar y desplegar'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - plataform
+          - pasarela
+      target_vm:
+        description: 'VM destino en staging'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - app-principal
+          - app-replica
+      run_migrations:
+        description: 'Ejecutar migrate-platform en app-principal antes de reiniciar plataform'
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: deploy-staging-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  APP_PRINCIPAL_IP: 100.99.167.47
+  APP_REPLICA_IP: 100.71.59.52
+  PLATAFORM_HEALTH_PORT: '18080'
+  PASARELA_HEALTH_PORT: '18081'
+
+jobs:
+  build:
+    name: Build Release Binaries (Ubuntu 24.04 x86_64)
+    runs-on: ubuntu-24.04
+    outputs:
+      deploy_plataform: ${{ steps.selection.outputs.plataform }}
+      deploy_pasarela: ${{ steps.selection.outputs.pasarela }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: selection
+        name: Resolve services to build
+        shell: bash
+        run: |
+          SERVICE="${{ github.event.inputs.service || 'all' }}"
+          if [[ "$SERVICE" == "all" || "$SERVICE" == "plataform" ]]; then
+            echo "plataform=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "plataform=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$SERVICE" == "all" || "$SERVICE" == "pasarela" ]]; then
+            echo "pasarela=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pasarela=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends protobuf-compiler pkg-config libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build bacekend-plataform binaries
+        if: steps.selection.outputs.plataform == 'true'
+        run: |
+          ./bacekend-plataform/build-production.sh
+          strip target/release/bacekend-plataform target/release/migrate-platform
+          ls -lh target/release/bacekend-plataform target/release/migrate-platform
+
+      - name: Build bacekend-pasarela binary
+        if: steps.selection.outputs.pasarela == 'true'
+        run: |
+          ./bacekend-pasarela/build-production.sh
+          strip target/release/bacekend-pasarela
+          ls -lh target/release/bacekend-pasarela
+
+      - name: Stage release bundle
+        shell: bash
+        run: |
+          mkdir -p staging-bundle/bin staging-bundle/systemd
+          if [[ "${{ steps.selection.outputs.plataform }}" == "true" ]]; then
+            cp target/release/bacekend-plataform staging-bundle/bin/
+            cp target/release/migrate-platform staging-bundle/bin/
+            cp bacekend-plataform/deploy/systemd/ruta-pay-plataform.service staging-bundle/systemd/
+          fi
+          if [[ "${{ steps.selection.outputs.pasarela }}" == "true" ]]; then
+            cp target/release/bacekend-pasarela staging-bundle/bin/
+            cp bacekend-pasarela/deploy/systemd/ruta-pay-pasarela.service staging-bundle/systemd/
+          fi
+
+      - name: Upload release binaries and systemd units
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-release-binaries
+          retention-days: 3
+          if-no-files-found: error
+          path: staging-bundle/
+
+  deploy:
+    name: Deploy Binaries via Tailscale + systemd
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: staging
+    steps:
+      - name: Download release binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: staging-release-binaries
+          path: dist
+
+      - name: Connect to Tailscale tailnet
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TAILSCALE_OAUTH_SECRET }}
+          tags: tag:ci
+
+      - name: Configure SSH private key for staging VMs
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$SSH_KEY" ]]; then
+            echo "::error::Missing STAGING_SSH_PRIVATE_KEY secret"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_staging
+          chmod 600 ~/.ssh/id_staging
+
+      - name: Wait for Tailscale peer reachability and trust host keys
+        run: |
+          TARGET="${{ github.event.inputs.target_vm || 'both' }}"
+          HOSTS=()
+          if [[ "$TARGET" == "both" || "$TARGET" == "app-principal" ]]; then
+            HOSTS+=("${APP_PRINCIPAL_IP}")
+          fi
+          if [[ "$TARGET" == "both" || "$TARGET" == "app-replica" ]]; then
+            HOSTS+=("${APP_REPLICA_IP}")
+          fi
+          for ip in "${HOSTS[@]}"; do
+            tailscale ping --timeout 5s "$ip" || true
+            ssh-keyscan -T 10 -H "$ip" >> ~/.ssh/known_hosts
+          done
+
+      - name: Deploy to staging VMs
+        env:
+          DEPLOY_PLATAFORM: ${{ needs.build.outputs.deploy_plataform }}
+          DEPLOY_PASARELA: ${{ needs.build.outputs.deploy_pasarela }}
+          TARGET_VM: ${{ github.event.inputs.target_vm || 'both' }}
+          RUN_MIGRATIONS: ${{ github.event.inputs.run_migrations || 'true' }}
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ~/.ssh/id_staging -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
+
+          deploy_vm() {
+            local vm_name="$1"
+            local vm_ip="$2"
+            local is_primary="$3"
+
+            echo "================================================"
+            echo "Deploying to ${vm_name} (${vm_ip})"
+            echo "================================================"
+
+            ssh $SSH_OPTS "root@${vm_ip}" "mkdir -p /opt/ruta-pay/plataform /opt/ruta-pay/pasarela /etc/ruta-pay && chmod 0750 /opt/ruta-pay /etc/ruta-pay"
+
+            if [[ "$DEPLOY_PLATAFORM" == "true" ]]; then
+              scp $SSH_OPTS dist/systemd/ruta-pay-plataform.service \
+                "root@${vm_ip}:/etc/systemd/system/ruta-pay-plataform.service"
+              scp $SSH_OPTS dist/bin/bacekend-plataform \
+                "root@${vm_ip}:/usr/local/bin/ruta-pay-plataform.new"
+              if [[ "$is_primary" == "true" ]]; then
+                scp $SSH_OPTS dist/bin/migrate-platform \
+                  "root@${vm_ip}:/usr/local/bin/ruta-pay-migrate-platform.new"
+              fi
+            fi
+
+            if [[ "$DEPLOY_PASARELA" == "true" ]]; then
+              scp $SSH_OPTS dist/systemd/ruta-pay-pasarela.service \
+                "root@${vm_ip}:/etc/systemd/system/ruta-pay-pasarela.service"
+              scp $SSH_OPTS dist/bin/bacekend-pasarela \
+                "root@${vm_ip}:/usr/local/bin/ruta-pay-pasarela.new"
+            fi
+
+            ssh $SSH_OPTS "root@${vm_ip}" bash -s -- \
+              "$DEPLOY_PLATAFORM" "$DEPLOY_PASARELA" "$is_primary" "$RUN_MIGRATIONS" \
+              "$PLATAFORM_HEALTH_PORT" "$PASARELA_HEALTH_PORT" <<'ENDSSH'
+              set -euo pipefail
+              DEPLOY_PLATAFORM="$1"
+              DEPLOY_PASARELA="$2"
+              IS_PRIMARY="$3"
+              RUN_MIGRATIONS="$4"
+              PLATAFORM_PORT="$5"
+              PASARELA_PORT="$6"
+
+              systemctl daemon-reload
+
+              if [[ "$DEPLOY_PLATAFORM" == "true" ]]; then
+                chmod 0755 /usr/local/bin/ruta-pay-plataform.new
+                mv -f /usr/local/bin/ruta-pay-plataform.new /usr/local/bin/ruta-pay-plataform
+                if [[ "$IS_PRIMARY" == "true" ]]; then
+                  chmod 0755 /usr/local/bin/ruta-pay-migrate-platform.new
+                  mv -f /usr/local/bin/ruta-pay-migrate-platform.new /usr/local/bin/ruta-pay-migrate-platform
+                  if [[ "$RUN_MIGRATIONS" == "true" ]]; then
+                    if [[ ! -r /etc/ruta-pay/plataform.env ]]; then
+                      echo "ERROR: Missing /etc/ruta-pay/plataform.env" >&2
+                      exit 1
+                    fi
+                    set -a
+                    source /etc/ruta-pay/plataform.env
+                    set +a
+                    if [[ -n "${PLATFORM_MIGRATION_DATABASE_URL:-}" ]]; then
+                      echo "Running ruta-pay-migrate-platform on app-principal..."
+                      HOME=/root AWS_CONFIG_FILE=/root/.aws/config /usr/local/bin/ruta-pay-migrate-platform
+                    else
+                      echo "ERROR: PLATFORM_MIGRATION_DATABASE_URL is not set in /etc/ruta-pay/plataform.env" >&2
+                      exit 1
+                    fi
+                  fi
+                fi
+
+                systemctl enable ruta-pay-plataform.service
+                systemctl restart ruta-pay-plataform.service
+                for i in $(seq 1 30); do
+                  if curl -fsS "http://127.0.0.1:${PLATAFORM_PORT}/health/ready" >/dev/null; then
+                    echo "ruta-pay-plataform ready!"
+                    break
+                  fi
+                  if [[ "$i" -eq 30 ]]; then
+                    systemctl status ruta-pay-plataform.service --no-pager || true
+                    journalctl -u ruta-pay-plataform.service -n 50 --no-pager || true
+                    exit 1
+                  fi
+                  sleep 2
+                done
+              fi
+
+              if [[ "$DEPLOY_PASARELA" == "true" ]]; then
+                chmod 0755 /usr/local/bin/ruta-pay-pasarela.new
+                mv -f /usr/local/bin/ruta-pay-pasarela.new /usr/local/bin/ruta-pay-pasarela
+                systemctl enable ruta-pay-pasarela.service
+                systemctl restart ruta-pay-pasarela.service
+                for i in $(seq 1 30); do
+                  if curl -fsS "http://127.0.0.1:${PASARELA_PORT}/health/ready" >/dev/null; then
+                    echo "ruta-pay-pasarela ready!"
+                    break
+                  fi
+                  if [[ "$i" -eq 30 ]]; then
+                    systemctl status ruta-pay-pasarela.service --no-pager || true
+                    journalctl -u ruta-pay-pasarela.service -n 50 --no-pager || true
+                    exit 1
+                  fi
+                  sleep 2
+                done
+              fi
+          ENDSSH
+          }
+
+          if [[ "$TARGET_VM" == "both" || "$TARGET_VM" == "app-principal" ]]; then
+            deploy_vm "app-principal" "${APP_PRINCIPAL_IP}" "true"
+          fi
+          if [[ "$TARGET_VM" == "both" || "$TARGET_VM" == "app-replica" ]]; then
+            deploy_vm "app-replica" "${APP_REPLICA_IP}" "false"
+          fi

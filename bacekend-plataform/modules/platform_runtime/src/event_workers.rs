@@ -237,9 +237,15 @@ pub async fn run_with_topology(
 }
 
 fn build_nats_options(username: String, password: String) -> Result<ConnectOptions, &'static str> {
-    let root = env::var_os("NATS_TLS_ROOT_CA").filter(|value| !value.is_empty());
-    let certificate = env::var_os("NATS_TLS_CLIENT_CERT").filter(|value| !value.is_empty());
-    let private_key = env::var_os("NATS_TLS_CLIENT_KEY").filter(|value| !value.is_empty());
+    let root = env::var_os("NATS_TLS_ROOT_CA")
+        .or_else(|| env::var_os("TLS_CA_BUNDLE"))
+        .filter(|value| !value.is_empty());
+    let certificate = env::var_os("NATS_TLS_CLIENT_CERT")
+        .or_else(|| env::var_os("TLS_CERT"))
+        .filter(|value| !value.is_empty());
+    let private_key = env::var_os("NATS_TLS_CLIENT_KEY")
+        .or_else(|| env::var_os("TLS_KEY"))
+        .filter(|value| !value.is_empty());
     let mapped_identity =
         env::var("APP_ENV").is_ok_and(|value| value.eq_ignore_ascii_case("production"));
     let required = mapped_identity

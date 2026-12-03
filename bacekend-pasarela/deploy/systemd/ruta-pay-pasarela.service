@@ -1,0 +1,26 @@
+[Unit]
+Description=Ruta-Pay Pasarela Backend (Webhooks + Reconciliation Worker)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ruta-pay/pasarela
+Environment=HOME=/root
+Environment=AWS_CONFIG_FILE=/root/.aws/config
+EnvironmentFile=/etc/ruta-pay/pasarela.env
+ExecStart=/usr/local/bin/ruta-pay-pasarela
+Restart=always
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+LimitNOFILE=65536
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ruta-pay-pasarela
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

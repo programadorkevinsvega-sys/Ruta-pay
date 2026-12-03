@@ -103,13 +103,24 @@ impl AppConfig {
             ),
         };
 
+        let redis_url = match optional("REDIS_SECRET_ID") {
+            Some(secret_id) => super::aws_secrets::load_redis_credentials(&secret_id).await?.url,
+            None => redis_url()?,
+        };
+        let redis_tls_root_ca = optional_path("PLATFORM_REDIS_TLS_ROOT_CA")
+            .or_else(|| optional_path("TLS_CA_BUNDLE"));
+        let redis_tls_client_cert = optional_path("PLATFORM_REDIS_TLS_CLIENT_CERT")
+            .or_else(|| optional_path("TLS_CERT"));
+        let redis_tls_client_key = optional_path("PLATFORM_REDIS_TLS_CLIENT_KEY")
+            .or_else(|| optional_path("TLS_KEY"));
+
         let config = Self {
             database_url,
             database_read_url,
-            redis_url: redis_url()?,
-            redis_tls_root_ca: optional_path("PLATFORM_REDIS_TLS_ROOT_CA"),
-            redis_tls_client_cert: optional_path("PLATFORM_REDIS_TLS_CLIENT_CERT"),
-            redis_tls_client_key: optional_path("PLATFORM_REDIS_TLS_CLIENT_KEY"),
+            redis_url,
+            redis_tls_root_ca,
+            redis_tls_client_cert,
+            redis_tls_client_key,
             nats_tls_root_ca,
             nats_tls_client_cert,
             nats_tls_client_key,

@@ -147,9 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         release = %release
     );
     let server_result = axum::serve(listener, router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(wait_for_shutdown_signal())
         .await;
     let _ = shutdown_tx.send(true);
     worker.await?;
@@ -158,6 +156,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     telemetry_runtime.tracer_provider.shutdown()?;
     telemetry_runtime.logger_provider.shutdown()?;
     Ok(())
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(
+                    event.name = "service.shutdown.signal_registration_failed",
+                    component = "gateway_runtime",
+                    signal = "SIGTERM",
+                    error_code = %error
+                );
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => {
+            if let Err(error) = result {
+                tracing::error!(
+                    event.name = "service.shutdown.signal_failed",
+                    component = "gateway_runtime",
+                    signal = "SIGINT",
+                    error_code = %error
+                );
+            }
+        }
+        _ = terminate => {
+            tracing::info!(
+                event.name = "service.shutdown.signal_received",
+                component = "gateway_runtime",
+                signal = "SIGTERM"
+            );
+        }
+    }
 }
 
 fn resolve_nats_tls_paths() -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {

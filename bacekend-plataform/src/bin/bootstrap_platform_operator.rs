@@ -18,8 +18,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
     };
-    let database_url = env::var("PLATFORM_DATABASE_URL")
-        .map_err(|_| "PLATFORM_DATABASE_URL must be configured in bacekend-plataform/.env")?;
+    let database_url = match env::var("PLATFORM_DATABASE_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    {
+        Some(url) => url,
+        None => match env::var("POSTGRES_SECRET_ID")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        {
+            Some(secret_id) => {
+                let (writer_url, _) =
+                    payvia_platform_core::config::aws_secrets::load_postgres_urls(&secret_id)
+                        .await
+                        .map_err(|_| {
+                            "failed to load PostgreSQL connection from POSTGRES_SECRET_ID"
+                        })?;
+                writer_url
+            }
+            None => {
+                return Err(
+                    "PLATFORM_DATABASE_URL or POSTGRES_SECRET_ID must be configured in bacekend-plataform/.env"
+                        .into(),
+                );
+            }
+        },
+    };
     let (password, confirmation) = if password_from_stdin {
         let mut password = String::new();
         let mut confirmation = String::new();
