@@ -7,7 +7,7 @@ mod relays;
 
 use async_nats::jetstream;
 use sqlx::PgPool;
-use std::time::Duration;
+use std::{env, time::Duration};
 use tokio::{sync::watch, time};
 
 use self::{
