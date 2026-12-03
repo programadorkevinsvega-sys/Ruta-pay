@@ -24,6 +24,8 @@ pub struct AppConfig {
     pub sentry_dsn: Option<String>,
     pub sentry_traces_sample_rate: Option<f32>,
     pub metrics_token: Option<String>,
+    pub gateway_request_signing_key: Option<String>,
+    pub gateway_request_signing_key_id: Option<String>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -113,6 +115,23 @@ impl AppConfig {
             .or_else(|| optional_path("TLS_CERT"));
         let redis_tls_client_key = optional_path("PLATFORM_REDIS_TLS_CLIENT_KEY")
             .or_else(|| optional_path("TLS_KEY"));
+        let app_secrets = match optional("PLATFORM_APP_SECRET_ID") {
+            Some(secret_id) => Some(super::aws_secrets::load_platform_app_secrets(&secret_id).await?),
+            None => None,
+        };
+        let (gateway_request_signing_key, gateway_request_signing_key_id, secret_metrics_token) =
+            match app_secrets {
+                Some(secrets) => (
+                    Some(secrets.gateway_request_signing_key),
+                    Some(secrets.gateway_request_signing_key_id),
+                    secrets.metrics_bearer_token,
+                ),
+                None => (
+                    optional("PLATFORM_GATEWAY_REQUEST_SIGNING_KEY"),
+                    optional("PLATFORM_GATEWAY_REQUEST_SIGNING_KEY_ID"),
+                    None,
+                ),
+            };
 
         let config = Self {
             database_url,
@@ -136,7 +155,9 @@ impl AppConfig {
             otlp_endpoint: otlp_endpoint()?,
             sentry_dsn: sentry_dsn()?,
             sentry_traces_sample_rate: sentry_traces_sample_rate()?,
-            metrics_token: optional("APP_METRICS_BEARER_TOKEN"),
+            metrics_token: optional("APP_METRICS_BEARER_TOKEN").or(secret_metrics_token),
+            gateway_request_signing_key,
+            gateway_request_signing_key_id,
         };
         validate_config(&config)?;
         Ok(config)
@@ -169,6 +190,8 @@ impl AppConfig {
             sentry_dsn: sentry_dsn()?,
             sentry_traces_sample_rate: sentry_traces_sample_rate()?,
             metrics_token: optional("APP_METRICS_BEARER_TOKEN"),
+            gateway_request_signing_key: optional("PLATFORM_GATEWAY_REQUEST_SIGNING_KEY"),
+            gateway_request_signing_key_id: optional("PLATFORM_GATEWAY_REQUEST_SIGNING_KEY_ID"),
         };
         validate_config(&config)?;
         Ok(config)

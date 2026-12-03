@@ -321,6 +321,91 @@ fn parse_port_env(name: &str) -> Result<Option<u16>, Box<dyn std::error::Error>>
     Ok(Some(port))
 }
 
+/// Gateway application secrets (Wompi account credentials + HMAC keys + optional metrics token)
+/// loaded from `GATEWAY_APP_SECRET_ID`.
+#[derive(Clone)]
+pub struct GatewayAppSecrets {
+    pub wompi_accounts_json: String,
+    pub event_signing_key: String,
+    pub event_signing_key_id: String,
+    pub platform_request_verify_key: String,
+    pub platform_request_verify_key_id: String,
+    pub metrics_token: Option<String>,
+}
+
+impl fmt::Debug for GatewayAppSecrets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GatewayAppSecrets")
+            .field("wompi_accounts_json", &"[REDACTED]")
+            .field("event_signing_key", &"[REDACTED]")
+            .field("event_signing_key_id", &self.event_signing_key_id)
+            .field("platform_request_verify_key", &"[REDACTED]")
+            .field(
+                "platform_request_verify_key_id",
+                &self.platform_request_verify_key_id,
+            )
+            .field("has_metrics_token", &self.metrics_token.is_some())
+            .finish()
+    }
+}
+
+#[derive(Deserialize)]
+struct GatewayAppSecretPayload {
+    wompi_accounts: serde_json::Value,
+    event_signing_key: String,
+    event_signing_key_id: String,
+    platform_request_verify_key: String,
+    platform_request_verify_key_id: String,
+    #[serde(default)]
+    metrics_token: Option<String>,
+}
+
+/// Parses and validates the JSON payload stored under `GATEWAY_APP_SECRET_ID`.
+pub fn parse_gateway_app_secrets(
+    raw: &str,
+) -> Result<GatewayAppSecrets, Box<dyn std::error::Error>> {
+    let payload: GatewayAppSecretPayload = serde_json::from_str(raw)?;
+    let wompi_accounts_json = match payload.wompi_accounts {
+        serde_json::Value::String(s) => s,
+        other @ serde_json::Value::Array(_) => serde_json::to_string(&other)?,
+        _ => {
+            return Err(
+                "GATEWAY_APP_SECRET_ID wompi_accounts must be a JSON array or JSON string".into(),
+            );
+        }
+    };
+    if wompi_accounts_json.trim().is_empty()
+        || payload.event_signing_key.trim().is_empty()
+        || payload.event_signing_key_id.trim().is_empty()
+        || payload.platform_request_verify_key.trim().is_empty()
+        || payload.platform_request_verify_key_id.trim().is_empty()
+    {
+        return Err("GATEWAY_APP_SECRET_ID must include Wompi accounts and HMAC keys/IDs".into());
+    }
+    Ok(GatewayAppSecrets {
+        wompi_accounts_json,
+        event_signing_key: payload.event_signing_key.trim().to_owned(),
+        event_signing_key_id: payload.event_signing_key_id.trim().to_owned(),
+        platform_request_verify_key: payload.platform_request_verify_key.trim().to_owned(),
+        platform_request_verify_key_id: payload.platform_request_verify_key_id.trim().to_owned(),
+        metrics_token: payload
+            .metrics_token
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty()),
+    })
+}
+
+/// Loads gateway Wompi accounts, HMAC keys, and optional metrics token from
+/// `GATEWAY_APP_SECRET_ID` when configured.
+pub async fn load_gateway_app_secrets_from_env(
+) -> Result<Option<GatewayAppSecrets>, Box<dyn std::error::Error>> {
+    let Some(secret_id) = non_empty_env("GATEWAY_APP_SECRET_ID") else {
+        return Ok(None);
+    };
+    let secret_str = fetch_secret_string(&secret_id).await?;
+    Ok(Some(parse_gateway_app_secrets(&secret_str)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,5 +444,49 @@ mod tests {
             build_nats_url("nats.tail4eafc5.ts.net", 4222, true),
             "tls://nats.tail4eafc5.ts.net:4222"
         );
+    }
+
+    #[test]
+    fn parses_gateway_app_secrets_from_json_array_and_redacts_debug() {
+        let parsed = parse_gateway_app_secrets(
+            r#"{
+                "wompi_accounts": [{"account_reference": "acc-1", "private_key": "prv_secret"}],
+                "event_signing_key": "  gw-sign-key  ",
+                "event_signing_key_id": "gw-v1",
+                "platform_request_verify_key": "plat-verify-key",
+                "platform_request_verify_key_id": "plat-v1",
+                "metrics_token": "tok-123456"
+            }"#,
+        )
+        .expect("valid gateway app secrets");
+        assert!(parsed.wompi_accounts_json.contains("acc-1"));
+        assert_eq!(parsed.event_signing_key, "gw-sign-key");
+        assert_eq!(parsed.event_signing_key_id, "gw-v1");
+        assert_eq!(parsed.platform_request_verify_key, "plat-verify-key");
+        assert_eq!(parsed.platform_request_verify_key_id, "plat-v1");
+        assert_eq!(parsed.metrics_token.as_deref(), Some("tok-123456"));
+
+        let debug_text = format!("{parsed:?}");
+        assert!(!debug_text.contains("prv_secret"));
+        assert!(!debug_text.contains("gw-sign-key"));
+        assert!(!debug_text.contains("plat-verify-key"));
+        assert!(!debug_text.contains("tok-123456"));
+        assert!(debug_text.contains("[REDACTED]"));
+        assert!(debug_text.contains("gw-v1"));
+    }
+
+    #[test]
+    fn rejects_gateway_app_secrets_with_invalid_payload() {
+        let error = parse_gateway_app_secrets(
+            r#"{
+                "wompi_accounts": 123,
+                "event_signing_key": "k",
+                "event_signing_key_id": "id",
+                "platform_request_verify_key": "k2",
+                "platform_request_verify_key_id": "id2"
+            }"#,
+        )
+        .expect_err("non-array wompi_accounts must fail");
+        assert!(error.to_string().contains("wompi_accounts"));
     }
 }

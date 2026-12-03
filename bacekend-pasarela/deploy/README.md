@@ -18,7 +18,7 @@ Produce `target/release/bacekend-pasarela` desde el manifiesto Cargo único de l
    - `GATEWAY_HTTP_ADDR=0.0.0.0:18081`
    - `GATEWAY_METRICS_ADDR=127.0.0.1:19091`
    - `PAYVIA_REQUIRE_MTLS=true`
-   - `GATEWAY_WOMPI_ACCOUNTS_JSON`, `GATEWAY_EVENT_SIGNING_KEY`, `GATEWAY_EVENT_SIGNING_KEY_ID`, `GATEWAY_PLATFORM_REQUEST_VERIFY_KEY`, `GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID`
+   - `GATEWAY_APP_SECRET_ID=ruta-pay/staging/app/pasarela` (contiene en AWS Secrets Manager `wompi_accounts`, `event_signing_key`, `event_signing_key_id`, `platform_request_verify_key`, `platform_request_verify_key_id`)
 3. Instalar la unidad [`systemd/ruta-pay-pasarela.service`](systemd/ruta-pay-pasarela.service) en `/etc/systemd/system/ruta-pay-pasarela.service`.
 4. Activar y verificar:
 

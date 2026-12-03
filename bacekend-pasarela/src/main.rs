@@ -41,7 +41,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let metrics_address = env::var("GATEWAY_METRICS_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:9091".to_owned())
         .parse::<SocketAddr>()?;
-    let metrics_token = env::var("PASARELA_METRICS_TOKEN").ok();
+    let app_secrets = aws_secrets::load_gateway_app_secrets_from_env().await?;
+    let env_metrics_token = env::var("PASARELA_METRICS_TOKEN")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let (
+        account_registry,
+        signing_key,
+        signing_key_id,
+        platform_request_key,
+        platform_request_key_id,
+        metrics_token,
+    ) = match app_secrets {
+        Some(secrets) => (
+            secrets.wompi_accounts_json,
+            secrets.event_signing_key,
+            secrets.event_signing_key_id,
+            secrets.platform_request_verify_key,
+            secrets.platform_request_verify_key_id,
+            env_metrics_token.or(secrets.metrics_token),
+        ),
+        None => (
+            env::var("GATEWAY_WOMPI_ACCOUNTS_JSON")
+                .map_err(|_| "GATEWAY_WOMPI_ACCOUNTS_JSON is required")?,
+            env::var("GATEWAY_EVENT_SIGNING_KEY")
+                .map_err(|_| "GATEWAY_EVENT_SIGNING_KEY is required")?,
+            env::var("GATEWAY_EVENT_SIGNING_KEY_ID")
+                .map_err(|_| "GATEWAY_EVENT_SIGNING_KEY_ID is required")?,
+            env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY")
+                .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY is required")?,
+            env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID")
+                .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID is required")?,
+            env_metrics_token,
+        ),
+    };
     if !metrics_address.ip().is_loopback()
         && metrics_token
             .as_deref()
@@ -51,19 +84,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "PASARELA_METRICS_TOKEN must contain at least 32 bytes when metrics are exposed".into(),
         );
     }
-    let account_registry = env::var("GATEWAY_WOMPI_ACCOUNTS_JSON")
-        .map_err(|_| "GATEWAY_WOMPI_ACCOUNTS_JSON is required")?;
     let accounts = load_account_registry(&account_registry)?;
-    let signing_key = env::var("GATEWAY_EVENT_SIGNING_KEY")
-        .map_err(|_| "GATEWAY_EVENT_SIGNING_KEY is required")?;
     let signing_key = load_event_signing_key(&signing_key)?;
-    let signing_key_id = env::var("GATEWAY_EVENT_SIGNING_KEY_ID")
-        .map_err(|_| "GATEWAY_EVENT_SIGNING_KEY_ID is required")?;
-    let platform_request_key = env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY")
-        .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY is required")?;
     let platform_request_key = load_event_signing_key(&platform_request_key)?;
-    let platform_request_key_id = env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID")
-        .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID is required")?;
     let require_mtls =
         env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
     let tls_paths = resolve_nats_tls_paths();

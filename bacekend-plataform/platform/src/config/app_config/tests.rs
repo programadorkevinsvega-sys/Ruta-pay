@@ -27,6 +27,8 @@ fn test_config(grpc_addr: &str, metrics_addr: &str, metrics_token: Option<String
         sentry_dsn: None,
         sentry_traces_sample_rate: None,
         metrics_token,
+        gateway_request_signing_key: None,
+        gateway_request_signing_key_id: None,
     }
 }
 
@@ -135,6 +137,8 @@ fn isolated_valid_config() -> AppConfig {
         sentry_dsn: None,
         sentry_traces_sample_rate: None,
         metrics_token: None,
+        gateway_request_signing_key: None,
+        gateway_request_signing_key_id: None,
     }
 }
 

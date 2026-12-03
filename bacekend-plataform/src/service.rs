@@ -52,12 +52,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let database_read_pool = database_pools.reader;
     let (redis_client, redis_manager) = dependencies::connect_redis(&config).await?;
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let event_task = tokio::spawn(platform_runtime::event_workers::run(
+    let event_task = tokio::spawn(platform_runtime::event_workers::run_with_gateway_signing(
         database_pool.clone(),
         redis_client.clone(),
         config.nats_url.clone(),
         config.nats_username.clone(),
         config.nats_password.clone(),
+        platform_runtime::event_workers::GatewaySigningCredentials {
+            request_signing_key: config.gateway_request_signing_key.clone(),
+            request_signing_key_id: config.gateway_request_signing_key_id.clone(),
+        },
         shutdown_rx.clone(),
     ));
     let runtime_listener = bind_listener(config.grpc_addr, "platform_runtime", "bind_grpc").await?;

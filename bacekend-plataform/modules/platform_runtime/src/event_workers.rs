@@ -20,12 +20,40 @@ use self::{
 };
 use crate::event_topology::EventTopology;
 
+#[derive(Clone, Default)]
+pub struct GatewaySigningCredentials {
+    pub request_signing_key: Option<String>,
+    pub request_signing_key_id: Option<String>,
+}
+
 pub async fn run(
     pool: PgPool,
     redis_client: redis::Client,
     url: String,
     username: String,
     password: String,
+    shutdown: watch::Receiver<bool>,
+) {
+    run_with_gateway_signing(
+        pool,
+        redis_client,
+        url,
+        username,
+        password,
+        GatewaySigningCredentials::default(),
+        shutdown,
+    )
+    .await;
+}
+
+/// Runs the platform event workers using gateway signing credentials loaded in memory.
+pub async fn run_with_gateway_signing(
+    pool: PgPool,
+    redis_client: redis::Client,
+    url: String,
+    username: String,
+    password: String,
+    signing: GatewaySigningCredentials,
     shutdown: watch::Receiver<bool>,
 ) {
     let namespace = env::var("PLATFORM_EVENT_NAMESPACE").ok();
@@ -43,12 +71,15 @@ pub async fn run(
             return;
         }
     };
-    run_with_topology(
+    run_with_topology_and_signing(
         pool,
         redis_client,
-        url,
-        username,
-        password,
+        NatsWorkerConfig {
+            url,
+            username,
+            password,
+            signing,
+        },
         shutdown,
         topology,
     )
@@ -64,9 +95,46 @@ pub async fn run_with_topology(
     url: String,
     username: String,
     password: String,
+    shutdown: watch::Receiver<bool>,
+    topology: EventTopology,
+) {
+    run_with_topology_and_signing(
+        pool,
+        redis_client,
+        NatsWorkerConfig {
+            url,
+            username,
+            password,
+            signing: GatewaySigningCredentials::default(),
+        },
+        shutdown,
+        topology,
+    )
+    .await;
+}
+
+struct NatsWorkerConfig {
+    url: String,
+    username: String,
+    password: String,
+    signing: GatewaySigningCredentials,
+}
+
+async fn run_with_topology_and_signing(
+    pool: PgPool,
+    redis_client: redis::Client,
+    nats: NatsWorkerConfig,
     mut shutdown: watch::Receiver<bool>,
     topology: EventTopology,
 ) {
+    let NatsWorkerConfig {
+        url,
+        username,
+        password,
+        signing,
+    } = nats;
+    let gateway_request_signing_key = signing.request_signing_key;
+    let gateway_request_signing_key_id = signing.request_signing_key_id;
     let mut backoff = Duration::from_secs(1);
     loop {
         let options = match build_nats_options(username.clone(), password.clone()) {
@@ -221,7 +289,14 @@ pub async fn run_with_topology(
         let mut workers_shutdown = shutdown.clone();
         tokio::select! {
             result = workers_shutdown.changed() => if result.is_err() || *workers_shutdown.borrow() { return; },
-            _ = run_relays(pool.clone(), jetstream, topology.subject_prefix.clone(), shutdown.clone()) => {},
+            _ = run_relays(
+                pool.clone(),
+                jetstream,
+                topology.subject_prefix.clone(),
+                gateway_request_signing_key.clone(),
+                gateway_request_signing_key_id.clone(),
+                shutdown.clone(),
+            ) => {},
             _ = run_membership_consumer(pool.clone(), consumer, shutdown.clone()) => {},
             _ = run_realtime_consumer(pool.clone(), redis_client.clone(), realtime_consumer, shutdown.clone()) => {},
             _ = run_billing_usage_consumer(pool.clone(), billing_consumer, shutdown.clone()) => {},

@@ -6,10 +6,23 @@ use sqlx::postgres::PgPoolOptions;
 use std::{env, time::Duration};
 
 pub(super) async fn migrate() -> Result<(), &'static str> {
-    let database_url = env::var("PLATFORM_MIGRATION_DATABASE_URL")
+    let database_url = match env::var("PLATFORM_MIGRATION_DATABASE_URL")
         .ok()
         .filter(|value| !value.trim().is_empty())
-        .ok_or("platform_migration_database_url_missing")?;
+    {
+        Some(url) => url,
+        None => match env::var("PLATFORM_MIGRATION_SECRET_ID")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        {
+            Some(secret_id) => {
+                payvia_platform_core::config::aws_secrets::load_migration_database_url(&secret_id)
+                    .await
+                    .map_err(|_| "platform_migration_database_url_missing")?
+            }
+            None => return Err("platform_migration_database_url_missing"),
+        },
+    };
     let runtime_database_url = match env::var("PLATFORM_DATABASE_URL")
         .ok()
         .filter(|value| !value.trim().is_empty())

@@ -259,7 +259,7 @@ jobs:
                       exit 1
                     fi
                     echo "Running ruta-pay-migrate-platform on ${HOSTNAME}..."
-                    sudo bash -c 'set -euo pipefail; set -a; source /etc/ruta-pay/plataform.env; set +a; if [[ -z "${PLATFORM_MIGRATION_DATABASE_URL:-}" ]]; then echo "ERROR: PLATFORM_MIGRATION_DATABASE_URL is not set in /etc/ruta-pay/plataform.env" >&2; exit 1; fi; HOME=/root AWS_CONFIG_FILE=/root/.aws/config /usr/local/bin/ruta-pay-migrate-platform'
+                    sudo bash -c 'set -euo pipefail; set -a; source /etc/ruta-pay/plataform.env; set +a; if [[ -z "${PLATFORM_MIGRATION_DATABASE_URL:-}" && -z "${PLATFORM_MIGRATION_SECRET_ID:-}" ]]; then echo "ERROR: PLATFORM_MIGRATION_DATABASE_URL or PLATFORM_MIGRATION_SECRET_ID must be set in /etc/ruta-pay/plataform.env" >&2; exit 1; fi; HOME=/root AWS_CONFIG_FILE=/root/.aws/config /usr/local/bin/ruta-pay-migrate-platform'
                   fi
                 fi
               fi
