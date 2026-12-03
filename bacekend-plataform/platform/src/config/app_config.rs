@@ -270,10 +270,6 @@ impl AppConfig {
     }
 }
 
-fn valid_sentry_traces_sample_rate(rate: f32) -> bool {
-    rate.is_finite() && (0.0..=1.0).contains(&rate)
-}
-
 #[cfg(test)]
 #[path = "app_config/tests.rs"]
 mod tests;
