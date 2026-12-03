@@ -36,11 +36,12 @@ El inventario estático de `AppConfig::from_env` identifica estas variables y re
 
 | Variable | Regla implementada | Escenarios automatizados / pendientes |
 |---|---|---|
-| `PLATFORM_DATABASE_URL` | Obligatoria; URL PostgreSQL con host, usuario y password; bloquea parámetros `password`/`sslpassword` y valores de query >32 caracteres | Positivo PostgreSQL; negativos de esquema, host/usuario/password ausentes, query sensible y longitud |
+| `PLATFORM_DATABASE_URL` | Obligatoria; URL PostgreSQL con host, usuario y password; bloquea parámetros `password`/`sslpassword`; limita valores de query a 32 caracteres, excepto rutas TLS (`sslrootcert`, `sslcert`, `sslkey`) hasta 512 | Positivo PostgreSQL; negativos de esquema, host/usuario/password ausentes, query sensible y longitud |
 | `PLATFORM_REDIS_URL` | Obligatoria; `redis`/`rediss`, host y password; sin query/fragment | Positivos ambos esquemas; negativos password ausente, esquema, query y fragment |
 | `PLATFORM_NATS_URL` | Opcional con default local; `nats`/`tls`, host, sin credenciales/query/fragment | Positivos ambos esquemas; negativos de esquema, credenciales embebidas, query y fragment |
-| `NATS_USER` | Obligatoria, no vacía/solo espacios | Validación vacía/espacios añadida |
-| `NATS_PASSWORD` | Obligatoria; mínimo 32 caracteres | 31 rechazado, 32 aceptado |
+| `NATS_USER` | Requerida y no vacía sin mTLS; opcional con mTLS basado en certificado | Rechazo de username en blanco o de configuración parcial |
+| `NATS_PASSWORD` | Requerida (mínimo 32 caracteres) sin mTLS; opcional con mTLS basado en certificado, pero debe acompañar un username válido si se define | 31 rechazado y 32 aceptado; identidad de certificado acepta ambas credenciales ausentes |
+| `PAYVIA_REQUIRE_MTLS` | Solo acepta `true`/`false`; staging y producción requieren `true`. En desarrollo/test, `false` elimina de PostgreSQL `sslmode`, `sslrootcert`, `sslcert` y `sslkey`, fija `sslmode=disable` y normaliza Redis/NATS a `redis://`/`nats://` | Valores inválidos rechazados; normalización conserva parámetros PostgreSQL ajenos a TLS y no carga rutas de certificados en modo plano |
 | `APP_HTTP_ADDR` | Default `0.0.0.0:8080`; debe parsear como SocketAddr | Dirección inválida con error estable; límites de puerto/rango siguen pendientes |
 | `APP_MODULE_GRPC_ADDR` | Default loopback; debe ser loopback | Listener remoto rechazado; loopback aceptado |
 | `APP_METRICS_ADDR` | Default loopback; listener remoto exige token | Loopback sin token; remoto sin token/31 caracteres rechazado y 32 aceptado |
@@ -50,7 +51,7 @@ El inventario estático de `AppConfig::from_env` identifica estas variables y re
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Opcional; HTTP/HTTPS, host, sin credenciales/query/fragment | Positivos HTTP/HTTPS y negativos de esquema, credenciales, query y fragment |
 | `SENTRY_DSN` | Opcional; parseo mediante tipo DSN de Sentry | La validación del parser existe; matriz unitaria de DSN válido/malformado pendiente |
 
-Se agregan pruebas unitarias puras en `platform/src/config/app_config.rs` para las reglas de entorno, credenciales NATS, límites de token de métricas, URL PostgreSQL/Redis/NATS y endpoint OTLP. Los tests nuevos usan configuración aislada y no dependen de modificar variables globales de entorno.
+Las pruebas unitarias puras de validación URL viven en `platform/src/config/app_config/url_validation.rs` y `platform/src/config/app_config/tests/url_validation.rs`; `platform/src/config/app_config/tests.rs` cubre el modo mTLS y la normalización de URLs planas. Incluyen reglas de entorno, credenciales NATS, límites de token de métricas, URLs PostgreSQL/Redis/NATS y endpoint OTLP. Los tests nuevos usan configuración aislada y no dependen de modificar variables globales de entorno.
 
 ## Cambios de prueba en este PR
 

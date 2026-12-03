@@ -244,8 +244,10 @@ fn build_nats_options(username: String, password: String) -> Result<ConnectOptio
         env::var("APP_ENV").is_ok_and(|value| value.eq_ignore_ascii_case("production"));
     let required = mapped_identity
         || env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+    let certificate_identity =
+        uses_certificate_identity(mapped_identity, required, &username, &password);
     match (root, certificate, private_key) {
-        (Some(root), Some(certificate), Some(private_key)) if mapped_identity => {
+        (Some(root), Some(certificate), Some(private_key)) if certificate_identity => {
             Ok(ConnectOptions::new()
                 .add_root_certificates(PathBuf::from(root))
                 .add_client_certificate(PathBuf::from(certificate), PathBuf::from(private_key))
@@ -262,5 +264,42 @@ fn build_nats_options(username: String, password: String) -> Result<ConnectOptio
         }
         (None, None, None) => Err("platform_nats_mtls_required"),
         _ => Err("platform_nats_mtls_configuration_incomplete"),
+    }
+}
+
+fn uses_certificate_identity(
+    mapped_identity: bool,
+    required: bool,
+    username: &str,
+    password: &str,
+) -> bool {
+    mapped_identity || (required && username.is_empty() && password.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::uses_certificate_identity;
+
+    #[test]
+    fn certificate_identity_mode_respects_environment_and_credentials() {
+        assert!(uses_certificate_identity(false, true, "", ""));
+        assert!(uses_certificate_identity(
+            true,
+            true,
+            "production-user",
+            "password"
+        ));
+        assert!(!uses_certificate_identity(
+            false,
+            true,
+            "staging-user",
+            "password"
+        ));
+        assert!(!uses_certificate_identity(
+            false,
+            false,
+            "development-user",
+            "password"
+        ));
     }
 }
