@@ -6,7 +6,7 @@
 
 > Este roadmap cubre adapters y protocolos de Wompi, Bold y proveedores que se incorporen en módulos independientes. Tenant, plan, precios, límites, suscripción, billing de Payvia y autorización pertenecen al [backend de plataforma](../bacekend-plataform/README.md).
 >
-> Estado al 2026-11-03: este backend tiene un cliente gRPC tipado de entitlements incorporado por la integración de plataforma PR #7, pero no tiene una fase propia completa certificada como cerrada. El avance de ese cliente no cierra el vault de credenciales, adapters reales, webhooks ni enforcement mTLS/grants de las fases propias.
+> Estado al 2026-11-03: este backend tiene un cliente gRPC tipado de entitlements incorporado por la integración de plataforma PR #7, pero no tiene una fase propia completa certificada como cerrada. El avance de ese cliente no cierra el almacén cifrado de credenciales, adapters reales, webhooks ni enforcement mTLS/grants de las fases propias.
 
 ## Autoridad y contrato con plataforma
 

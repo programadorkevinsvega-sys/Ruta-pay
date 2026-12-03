@@ -28,7 +28,8 @@ pub struct TestFixture {
 impl TestFixture {
     pub async fn new() -> Self {
         let database = TestDatabase::new().await;
-        let catalog = CatalogService::new(database.runtime_pool.clone());
+        let catalog =
+            CatalogService::new(database.runtime_pool.clone(), database.runtime_pool.clone());
         let entitlements = EntitlementService::new(database.runtime_pool.clone());
         let actor = Uuid::new_v4();
         let tenant_one = Uuid::new_v4();

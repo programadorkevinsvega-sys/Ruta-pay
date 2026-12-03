@@ -46,7 +46,7 @@ flowchart LR
     Platform[Backend plataforma<br/>monolito modular Rust]
     PlatformProviders[Adapters propios<br/>Wompi · Factus · Resend]
     Gateway[Backend pasarelas<br/>monolito modular Rust]
-    Vault[gateway_credentials<br/>vault de credenciales]
+    Credentials[gateway_credentials<br/>secret manager externo]
     Provider[Wompi / Bold / otros]
     PG[(PostgreSQL<br/>schemas por módulo)]
     NATS[NATS JetStream<br/>Outbox]
@@ -57,7 +57,7 @@ flowchart LR
     Platform -->|gRPC autenticado + concesión| Gateway
     Platform -->|HTTPS API/callback de cuenta Payvia| PlatformProviders
     PlatformProviders -->|Wompi · Factus · Resend| Provider
-    Gateway -->|gRPC interno autenticado| Vault
+    Gateway -->|gRPC interno autenticado| Credentials
     Gateway -->|API y callbacks| Provider
     Platform --> PG
     Gateway --> PG

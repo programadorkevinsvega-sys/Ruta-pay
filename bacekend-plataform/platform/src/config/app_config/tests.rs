@@ -4,6 +4,7 @@ fn test_config(grpc_addr: &str, metrics_addr: &str, metrics_token: Option<String
     AppConfig {
         database_url: env::var("PLATFORM_TEST_DATABASE_ADMIN_URL")
             .expect("isolated PostgreSQL test administrator URL is configured"),
+        database_read_url: None,
         redis_url: env::var("PLATFORM_REDIS_URL")
             .expect("real development Redis URL is configured"),
         redis_tls_root_ca: None,
@@ -113,6 +114,7 @@ fn invalid_bind_address_has_stable_error_code() {
 fn isolated_valid_config() -> AppConfig {
     AppConfig {
         database_url: "postgres://tester:secret@127.0.0.1/payvia".to_owned(),
+        database_read_url: None,
         redis_url: "rediss://:secret@127.0.0.1/0".to_owned(),
         redis_tls_root_ca: None,
         redis_tls_client_cert: None,
@@ -350,4 +352,76 @@ fn otlp_endpoint_rejects_unsupported_scheme_credentials_query_and_fragment() {
     }
     assert!(validate_otlp_endpoint("http://collector.internal:4317"));
     assert!(validate_otlp_endpoint("https://collector.internal:4317"));
+}
+
+fn production_ready_config() -> AppConfig {
+    let mut config = isolated_valid_config();
+    config.environment = "production".to_owned();
+    config.database_url =
+        "postgres://user:password@primary.internal/payvia?sslmode=verify-full&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
+            .to_owned();
+    config.database_read_url = Some(
+        "postgres://user:password@replica.internal/payvia?sslmode=verify-full&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
+            .to_owned(),
+    );
+    config.redis_url = "rediss://:password@redis.internal/0".to_owned();
+    config.redis_tls_root_ca = Some("/etc/redis/ca.pem".into());
+    config.redis_tls_client_cert = Some("/etc/redis/client.crt".into());
+    config.redis_tls_client_key = Some("/etc/redis/client.key".into());
+    config.require_mtls = true;
+    config.nats_url = "tls://nats.internal:4222".to_owned();
+    config.nats_tls_root_ca = Some("/etc/nats/ca.pem".into());
+    config.nats_tls_client_cert = Some("/etc/nats/platform.crt".into());
+    config.nats_tls_client_key = Some("/etc/nats/platform.key".into());
+    config
+}
+
+#[test]
+fn production_requires_a_distinct_verified_read_database_url() {
+    let mut config = production_ready_config();
+    assert_eq!(validate_config(&config), Ok(()));
+
+    config.database_read_url = None;
+    assert_eq!(
+        validate_config(&config),
+        Err(ConfigError::InvalidValue {
+            variable: "PLATFORM_DATABASE_READ_URL"
+        })
+    );
+
+    config.database_read_url = Some(config.database_url.clone());
+    assert_eq!(
+        validate_config(&config),
+        Err(ConfigError::InvalidValue {
+            variable: "PLATFORM_DATABASE_READ_URL"
+        })
+    );
+
+    config.database_read_url = Some(
+        "postgres://user:password@replica.internal/payvia?sslmode=require&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
+            .to_owned(),
+    );
+    assert_eq!(
+        validate_config(&config),
+        Err(ConfigError::InvalidValue {
+            variable: "PLATFORM_DATABASE_READ_URL"
+        })
+    );
+}
+
+#[test]
+fn nonproduction_read_database_url_is_optional_and_validated() {
+    let mut config = isolated_valid_config();
+    assert_eq!(validate_config(&config), Ok(()));
+
+    config.database_read_url = Some("not-a-url".to_owned());
+    assert_eq!(
+        validate_config(&config),
+        Err(ConfigError::InvalidValue {
+            variable: "PLATFORM_DATABASE_READ_URL"
+        })
+    );
+
+    config.database_read_url = Some("postgres://tester:secret@replica.internal/payvia".to_owned());
+    assert_eq!(validate_config(&config), Ok(()));
 }

@@ -7,4 +7,10 @@ dist/
 /infra/.local/
 servidor-07.pem
 .pem*
+*.pem
 interserver_vault.pem
+__pycache__/
+*.py[cod]
+.atl/
+.engram/
+odd/

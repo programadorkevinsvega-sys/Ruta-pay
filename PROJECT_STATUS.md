@@ -15,7 +15,7 @@ Una PR fusionada o CI verde demuestra integración/verificación del SHA corresp
 | Componente | Estado en main | Límite de la afirmación |
 |---|---|---|
 | Backend de plataforma | Implementaciones de Fases 0–3 integradas. Fases 2–3 cuentan con ampliación de aceptación/CI. Fases 0–1 conservan huecos explícitos de auditoría. | No significa DoD total de Fases 0–1 ni backend terminado. |
-| Backend de pasarelas | No hay fase propia completa certificada como cerrada. PR #7 añadió un cliente gRPC tipado de entitlements. | No cierra vault de credenciales, adapters, webhooks ni enforcement mTLS/grants. |
+| Backend de pasarelas | No hay fase propia completa certificada como cerrada. PR #7 añadió un cliente gRPC tipado de entitlements. | No cierra el almacén cifrado de credenciales, adapters, webhooks ni enforcement mTLS/grants. |
 | Frontend de comercios | Slice realtime/onboarding de la integración vertical de plataforma probado contra BFF real. | No cierra todas las fases propias; las tareas de fundación/aceptación conservan pendientes. |
 | Frontend de administración | Slice realtime y operaciones de tenant probadas contra BFF real. | No cierra todas las fases propias; las tareas de fundación/aceptación conservan pendientes. |
 | Producto completo | En desarrollo; las fases globales del roadmap raíz no están certificadas como completas. | No se marcan completas por sumar fases locales de plataforma. |

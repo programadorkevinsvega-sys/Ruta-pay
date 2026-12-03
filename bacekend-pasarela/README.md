@@ -51,7 +51,7 @@ En callbacks, el proveedor llama el endpoint público del adapter correspondient
 
 Stack objetivo: Rust/Tokio, `tonic`/`prost`, clientes HTTP async, PostgreSQL/SQLx, NATS JetStream/Outbox, Redis solo cuando se justifique con TTL, OpenTelemetry y Sentry. Cada integración real requiere cuenta elegible y credenciales del sandbox oficial del proveedor.
 
-El paquete binario ya inicia un servidor HTTP Axum y un worker durable JetStream. El módulo `wompi` verifica callbacks y consulta transacciones; `webhooks` expone `POST /v1/webhooks/wompi/{account_reference}`. Esto es un slice de callback/reconciliación, no un adapter de cobro completo: no crea transacciones/cargos, no incluye aún vault cifrado de credenciales ni aceptación Sandbox.
+El paquete binario ya inicia un servidor HTTP Axum y un worker durable JetStream. El módulo `wompi` verifica callbacks y consulta transacciones; `webhooks` expone `POST /v1/webhooks/wompi/{account_reference}`. Esto es un slice de callback/reconciliación, no un adapter de cobro completo: no crea transacciones/cargos, no incluye aún el almacén cifrado de credenciales ni aceptación Sandbox.
 
 ## API de servicio y callbacks
 
@@ -69,7 +69,7 @@ Cada protocolo conserva su autenticación propia. Binance Pay documenta una firm
 
 Este backend no abre WebSockets para los usuarios ni envía los webhooks de negocio a los servidores de comercios. Publica el resultado técnico verificado hacia plataforma por Outbox/NATS JetStream; plataforma procesa la transición y su módulo `realtime` notifica a los clientes vía BFF. La entrega de eventos salientes al comercio y la firma `X-Payvia-Signature` pertenecen al backend de plataforma.
 
-La arquitectura objetivo requiere que plataforma remita altas, rotaciones y revocaciones al módulo `gateway_credentials` por gRPC mTLS y grants ligados a operación. Ese vault aún no está implementado. El slice actual carga secretos de Wompi desde configuración de entorno al iniciar el gateway; no se envían secretos por NATS ni se escriben en eventos/logs. En producción, el certificado cliente NATS se mapea al usuario autorizado mediante su SAN DNS (`verify_and_map`); no se usa una contraseña NATS compartida. `PAYVIA_REQUIRE_MTLS=true` fuerza el fallo cerrado si faltan CA, certificado o clave. En desarrollo se conservan usuario y contraseña. La identidad/grants completos por comando gRPC siguen pendientes de su fase de implementación.
+La arquitectura objetivo requiere que plataforma remita altas, rotaciones y revocaciones al módulo `gateway_credentials` por gRPC mTLS y grants ligados a operación. Ese almacén cifrado aún no está implementado. El slice actual carga secretos de Wompi desde configuración de entorno al iniciar el gateway; no se envían secretos por NATS ni se escriben en eventos/logs. En producción, el certificado cliente NATS se mapea al usuario autorizado mediante su SAN DNS (`verify_and_map`); no se usa una contraseña NATS compartida. `PAYVIA_REQUIRE_MTLS=true` fuerza el fallo cerrado si faltan CA, certificado o clave. En desarrollo se conservan usuario y contraseña. La identidad/grants completos por comando gRPC siguen pendientes de su fase de implementación.
 
 ### Matriz de identidad NATS de producción
 
@@ -127,7 +127,7 @@ Cada frontera HTTP/gRPC/SQL/Redis/NATS/proveedor emite eventos de inicio, depend
 
 ## Estado
 
-**Estado real del slice actual:** runtime HTTP Wompi, verificación checksum de callback, evento interno HMAC/JetStream, lookup de transacción con llave privada y worker durable de reconciliación. Plataforma valida el evento firmado, persiste inbox/delivery y aplica estados o abre/reconcilia casos. **No está implementada la operación saliente que crea un cobro**, el vault `gateway_credentials`, los grants por comando ni la validación con Sandbox oficial. Por eso el backend no se declara listo para cobros productivos.
+**Estado real del slice actual:** runtime HTTP Wompi, verificación checksum de callback, evento interno HMAC/JetStream, lookup de transacción con llave privada y worker durable de reconciliación. Plataforma valida el evento firmado, persiste inbox/delivery y aplica estados o abre/reconcilia casos. **No está implementada la operación saliente que crea un cobro**, el almacén cifrado `gateway_credentials`, los grants por comando ni la validación con Sandbox oficial. Por eso el backend no se declara listo para cobros productivos.
 
 ## Roadmap y reglas
 
