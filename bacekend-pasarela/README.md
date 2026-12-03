@@ -95,6 +95,20 @@ cargo run -p bacekend-pasarela
 
 La lista completa de variables del binario está en [`.env.example`](.env.example). Para producción, instala una copia privada como `bacekend-pasarela/.env`, configura permisos `0600` y reemplaza los valores requeridos con credenciales del entorno y del sandbox/producción oficial de Wompi que corresponda. La plantilla usa HTTP `0.0.0.0:18081` y métricas loopback `127.0.0.1:19091`, puertos comprobados como libres en la VM de aplicación `192.0.2.123` el 2026-11-08. Los servicios existentes usan, entre otros, los puertos `3000–3002`; Ruta-pay no los reutiliza. Restringe el tráfico HTTP entrante de pasarela a través del firewall y del proxy de confianza. Si se requiere scrape remoto, enlaza métricas a `0.0.0.0:19091` y permite acceso solo desde el scraper autenticado. La asignación conjunta de puertos y el enrutamiento del frontend de Ruta-pay están descritos en la [guía de despliegue de plataforma](../bacekend-plataform/deploy/README.md). Las claves HMAC y credenciales de NATS deben coincidir con la configuración coordinada de plataforma; no uses los ejemplos de desarrollo ni registres secretos en Git. Sentry se habilita cuando agregues un DSN válido como `GATEWAY_SENTRY_DSN`.
 
+### Contrato de arranque NATS
+
+`GATEWAY_ENV` tiene prioridad sobre `APP_ENV`; si ambas faltan, se usa `development`. Los valores aceptados son `development`, `test`, `staging` y `production`, sin distinguir mayúsculas. `staging` y `production` requieren `PAYVIA_REQUIRE_MTLS=true`; otros valores para esa variable se rechazan.
+
+Con mTLS habilitado, el gateway normaliza la URL de NATS a `tls://` y requiere CA, certificado cliente y clave privada. Sin mTLS, conserva `tls://` si se configuró explícitamente y mantiene `nats://` para conexiones sin TLS. En los entornos sin identidad mapeada por certificado, el usuario y la contraseña de NATS deben configurarse juntos; la contraseña requiere al menos 32 bytes. Este cambio solo afecta la configuración de conexión: no modifica eventos, Outbox ni consumidores, y no cambia `GATEWAY_WOMPI_ACCOUNTS_JSON` ni carga credenciales de proveedores de tenants desde AWS.
+
+| Frontera | Decisión de este cambio |
+|---|---|
+| PostgreSQL / migraciones | No hay estado persistido ni migraciones nuevas. |
+| HTTP / BFF / gRPC | No cambian endpoints, contratos ni frontends; es configuración de arranque. |
+| Redis | No se usa en esta ruta de configuración. |
+| NATS JetStream / Outbox | Cambian autenticación, TLS y esquema de URL del cliente existente; no cambia el flujo durable ni su esquema. |
+| Realtime | No cambia estado persistido visible ni el contrato realtime. |
+
 ## Límite de negocio
 
 Plataforma autentica/autoriza al tenant, decide plan, scopes, límites y elegibilidad, y solo entonces llama por gRPC autenticado a `ExecuteAuthorizedGatewayOperation` con una concesión firmada, breve y ligada al comando. El contexto incluye identidad de servicio, tenant, entorno, cuenta proveedor, operación/capacidad, importe/moneda si aplica, `jti`, vigencia e IDs de correlación. Este backend verifica firma, claims y correspondencia con el comando antes de llamar al proveedor. Una concesión ausente, alterada, expirada o con scope/tenant/monto distinto produce rechazo cerrado; no hay bypass por cache Redis ni permisos locales. Plataforma y pasarelas no hacen callbacks RPC circulares dentro de una operación.
