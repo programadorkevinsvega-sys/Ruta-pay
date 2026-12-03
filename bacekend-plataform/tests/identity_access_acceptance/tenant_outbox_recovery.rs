@@ -27,6 +27,12 @@ pub async fn verify(context: TenantOutboxRecoveryContext<'_>) {
         created_tenant_id,
         captured_events,
     } = context;
+    let existing_event_schedules: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT event_id,available_at::text FROM tenant_registry.outbox_events WHERE published_at IS NULL",
+    )
+    .fetch_all(migration_pool)
+    .await
+    .expect("existing tenant Outbox event schedules are queryable");
     sqlx::query(
         "UPDATE tenant_registry.outbox_events SET available_at=now()+interval '1 hour' WHERE published_at IS NULL",
     )
@@ -130,4 +136,14 @@ pub async fn verify(context: TenantOutboxRecoveryContext<'_>) {
     .expect("successful JetStream retry state is queryable");
     assert!(retried_jetstream_state.0);
     assert!(retried_jetstream_state.1.is_none());
+    for (event_id, available_at) in existing_event_schedules {
+        sqlx::query(
+            "UPDATE tenant_registry.outbox_events SET available_at=$2::timestamptz WHERE event_id=$1",
+        )
+        .bind(event_id)
+        .bind(available_at)
+        .execute(migration_pool)
+        .await
+        .expect("existing tenant Outbox event schedule is restored");
+    }
 }
