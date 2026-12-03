@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "tests/metrics_validation.rs"]
+mod metrics_validation;
+#[path = "tests/mtls_validation.rs"]
+mod mtls_validation;
 #[path = "tests/url_validation.rs"]
 mod url_validation;
 
@@ -186,114 +190,6 @@ fn mtls_toggle_accepts_only_boolean_values() {
 }
 
 #[test]
-fn production_requires_verified_database_tls_and_complete_redis_client_identity() {
-    let mut config = isolated_valid_config();
-    config.environment = "production".to_owned();
-    config.require_mtls = true;
-    config.database_url =
-        "postgres://user:password@db.internal/payvia?sslmode=verify-full&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
-            .to_owned();
-    config.redis_url = "rediss://:password@redis.internal/0".to_owned();
-    config.nats_url = "tls://nats.internal:4222".to_owned();
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "PLATFORM_REDIS_TLS_CLIENT_CERT"
-        })
-    );
-
-    config.redis_tls_root_ca = Some("/etc/redis/ca.pem".into());
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "PLATFORM_REDIS_TLS_CLIENT_CERT"
-        })
-    );
-    config.redis_tls_client_cert = Some("/etc/redis/client.crt".into());
-    config.redis_tls_client_key = Some("/etc/redis/client.key".into());
-    config.redis_url = "redis://:password@redis.internal/0".to_owned();
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "PLATFORM_REDIS_URL"
-        })
-    );
-    config.redis_url = "rediss://:password@redis.internal/0".to_owned();
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "NATS_TLS_CLIENT_CERT"
-        })
-    );
-    config.nats_tls_root_ca = Some("/etc/nats/ca.pem".into());
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "NATS_TLS_CLIENT_CERT"
-        })
-    );
-    config.nats_tls_client_cert = Some("/etc/nats/platform.crt".into());
-    config.nats_tls_client_key = Some("/etc/nats/platform.key".into());
-    assert_eq!(validate_config(&config), Ok(()));
-    config.nats_username.clear();
-    config.nats_password.clear();
-    assert_eq!(validate_config(&config), Ok(()));
-    config.nats_username = " ".to_owned();
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "PLATFORM_NATS_URL"
-        })
-    );
-    config.nats_username = "partial-user".to_owned();
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "PLATFORM_NATS_URL"
-        })
-    );
-}
-
-#[test]
-fn production_database_url_requires_verify_full_and_client_credentials() {
-    assert!(validate_production_database_url(
-        "postgres://user:password@db.internal/payvia?sslmode=verify-full&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
-    ));
-    assert!(!validate_production_database_url(
-        "postgres://user:password@db.internal/payvia?sslmode=require&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
-    ));
-    assert!(!validate_production_database_url(
-        "postgres://user:password@db.internal/payvia?sslmode=verify-full&sslrootcert=/etc/ca.pem"
-    ));
-}
-
-#[test]
-fn mtls_can_be_enabled_for_staging_when_all_tls_material_is_configured() {
-    let mut config = isolated_valid_config();
-    config.environment = "staging".to_owned();
-    config.require_mtls = true;
-    config.database_url =
-        "postgres://user:password@db.internal/payvia?sslmode=verify-full&sslrootcert=/etc/ca.pem&sslcert=/etc/client.crt&sslkey=/etc/client.key"
-            .to_owned();
-    config.redis_url = "rediss://:password@redis.internal/0".to_owned();
-    config.nats_url = "tls://nats.internal:4222".to_owned();
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "PLATFORM_REDIS_TLS_CLIENT_CERT"
-        })
-    );
-
-    config.redis_tls_root_ca = Some("/etc/redis/ca.pem".into());
-    config.redis_tls_client_cert = Some("/etc/redis/client.crt".into());
-    config.redis_tls_client_key = Some("/etc/redis/client.key".into());
-    config.nats_tls_root_ca = Some("/etc/nats/ca.pem".into());
-    config.nats_tls_client_cert = Some("/etc/nats/client.crt".into());
-    config.nats_tls_client_key = Some("/etc/nats/client.key".into());
-    assert_eq!(validate_config(&config), Ok(()));
-}
-
-#[test]
 fn plaintext_mode_strips_certificate_parameters_and_secure_url_schemes() {
     let database = plaintext_database_url(
         "postgres://tester:secret@db.internal/payvia?sslmode=verify-full&sslrootcert=/run/vault/ca.pem&sslcert=/run/vault/client.crt&sslkey=/run/vault/client.key&application_name=platform",
@@ -361,28 +257,6 @@ fn config_rejects_empty_nats_username_and_password_below_minimum_length() {
     assert_eq!(validate_config(&config), Ok(()));
 }
 
-#[test]
-fn config_allows_local_metrics_without_token_and_requires_32_bytes_remotely() {
-    let mut config = isolated_valid_config();
-    assert_eq!(validate_config(&config), Ok(()));
-
-    config.metrics_addr = "0.0.0.0:9090".parse().expect("metrics address");
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "APP_METRICS_BEARER_TOKEN"
-        })
-    );
-    config.metrics_token = Some("x".repeat(31));
-    assert_eq!(
-        validate_config(&config),
-        Err(ConfigError::InvalidValue {
-            variable: "APP_METRICS_BEARER_TOKEN"
-        })
-    );
-    config.metrics_token = Some("x".repeat(32));
-    assert_eq!(validate_config(&config), Ok(()));
-}
 #[test]
 fn database_url_rejects_missing_host_credentials_and_sensitive_query_parameters() {
     for value in [
