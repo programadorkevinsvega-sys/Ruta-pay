@@ -36,12 +36,10 @@ fn test_config(grpc_addr: &str, metrics_addr: &str, metrics_token: Option<String
 
 #[test]
 fn defaults_are_valid_and_bind_metrics_locally() {
-    let database_url = env::var("PLATFORM_TEST_DATABASE_ADMIN_URL")
-        .expect("isolated PostgreSQL test administrator URL is configured");
-    let redis_url =
-        env::var("PLATFORM_REDIS_URL").expect("real development Redis URL is configured");
-    assert!(validate_database_url(&database_url));
-    assert!(validate_redis_url(&redis_url));
+    let database_url = "postgres://tester:secret@127.0.0.1/payvia?sslmode=disable";
+    let redis_url = "redis://:secret@127.0.0.1/0";
+    assert!(validate_database_url(database_url));
+    assert!(validate_redis_url(redis_url));
 }
 
 #[test]
@@ -67,18 +65,16 @@ fn sentry_trace_sample_rate_is_bounded_and_finite() {
 
 #[test]
 fn database_url_requires_postgres_credentials_and_rejects_non_postgres_schemes() {
-    let database_url = env::var("PLATFORM_TEST_DATABASE_ADMIN_URL")
-        .expect("isolated PostgreSQL test administrator URL is configured");
-    assert!(validate_database_url(&database_url));
+    let database_url = "postgres://tester:secret@127.0.0.1/payvia?sslmode=disable";
+    assert!(validate_database_url(database_url));
     assert!(!validate_database_url("redis://database.invalid/payvia"));
     assert!(!validate_database_url("postgres://db.internal/payvia"));
 }
 
 #[test]
 fn redis_url_requires_password_and_supported_scheme() {
-    let redis_url =
-        env::var("PLATFORM_REDIS_URL").expect("real development Redis URL is configured");
-    assert!(validate_redis_url(&redis_url));
+    let redis_url = "redis://:secret@127.0.0.1/0";
+    assert!(validate_redis_url(redis_url));
     assert!(!validate_redis_url("redis://redis.internal/0"));
     assert!(!validate_redis_url("https://redis.internal/0"));
 }
@@ -178,6 +174,18 @@ fn config_accepts_nonproduction_environments_and_rejects_unknown_values() {
 }
 
 #[test]
+fn mtls_toggle_accepts_only_boolean_values() {
+    assert_eq!(parse_boolean("PAYVIA_REQUIRE_MTLS", "true"), Ok(true));
+    assert_eq!(parse_boolean("PAYVIA_REQUIRE_MTLS", "False"), Ok(false));
+    assert_eq!(
+        parse_boolean("PAYVIA_REQUIRE_MTLS", "yes"),
+        Err(ConfigError::InvalidValue {
+            variable: "PAYVIA_REQUIRE_MTLS"
+        })
+    );
+}
+
+#[test]
 fn production_requires_verified_database_tls_and_complete_redis_client_identity() {
     let mut config = isolated_valid_config();
     config.environment = "production".to_owned();
@@ -230,6 +238,13 @@ fn production_requires_verified_database_tls_and_complete_redis_client_identity(
     config.nats_username.clear();
     config.nats_password.clear();
     assert_eq!(validate_config(&config), Ok(()));
+    config.nats_username = " ".to_owned();
+    assert_eq!(
+        validate_config(&config),
+        Err(ConfigError::InvalidValue {
+            variable: "PLATFORM_NATS_URL"
+        })
+    );
     config.nats_username = "partial-user".to_owned();
     assert_eq!(
         validate_config(&config),

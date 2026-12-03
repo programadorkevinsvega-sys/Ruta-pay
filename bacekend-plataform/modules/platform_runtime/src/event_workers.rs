@@ -62,11 +62,12 @@ pub async fn run_with_gateway_signing(
     signing: GatewaySigningCredentials,
     shutdown: watch::Receiver<bool>,
 ) {
-    let certificate_mapped = env::var("APP_ENV")
-        .is_ok_and(|value| value.eq_ignore_ascii_case("production"))
-        || (env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
-            && username.trim().is_empty()
-            && password.is_empty());
+    let production_identity =
+        env::var("APP_ENV").is_ok_and(|value| value.eq_ignore_ascii_case("production"));
+    let mtls_required =
+        env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+    let certificate_mapped =
+        uses_certificate_identity(production_identity, mtls_required, &username, &password);
     let authentication = if certificate_mapped {
         NatsAuthentication::CertificateMapped
     } else {
@@ -376,5 +377,43 @@ fn build_nats_options(authentication: NatsAuthentication) -> Result<ConnectOptio
         }
         (None, None, None, _) => Err("platform_nats_mtls_required"),
         _ => Err("platform_nats_mtls_configuration_incomplete"),
+    }
+}
+
+fn uses_certificate_identity(
+    mapped_identity: bool,
+    required: bool,
+    username: &str,
+    password: &str,
+) -> bool {
+    mapped_identity || (required && username.trim().is_empty() && password.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::uses_certificate_identity;
+
+    #[test]
+    fn certificate_identity_mode_respects_environment_and_credentials() {
+        assert!(uses_certificate_identity(false, true, "", ""));
+        assert!(uses_certificate_identity(false, true, "   ", ""));
+        assert!(uses_certificate_identity(
+            true,
+            true,
+            "production-user",
+            "password"
+        ));
+        assert!(!uses_certificate_identity(
+            false,
+            true,
+            "staging-user",
+            "password"
+        ));
+        assert!(!uses_certificate_identity(
+            false,
+            false,
+            "development-user",
+            "password"
+        ));
     }
 }

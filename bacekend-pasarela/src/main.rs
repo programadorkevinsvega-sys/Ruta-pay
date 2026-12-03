@@ -12,17 +12,8 @@ use bacekend_pasarela::{
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let environment = env::var("GATEWAY_ENV")
-        .or_else(|_| env::var("APP_ENV"))
-        .unwrap_or_else(|_| "development".to_owned())
-        .to_ascii_lowercase();
-    if !["development", "test", "staging", "production"].contains(&environment.as_str()) {
-        return Err("gateway_environment_invalid".into());
-    }
-    let require_mtls = mtls_enabled()?;
-    if matches!(environment.as_str(), "staging" | "production") && !require_mtls {
-        return Err("PAYVIA_REQUIRE_MTLS must be true in staging and production".into());
-    }
+    let environment = resolve_environment()?;
+    let require_mtls = require_nats_mtls(&environment)?;
     let release =
         env::var("GATEWAY_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
     let otlp_endpoint = env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok();
@@ -191,6 +182,63 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn resolve_environment() -> Result<String, &'static str> {
+    let configured = env::var_os("GATEWAY_ENV").or_else(|| env::var_os("APP_ENV"));
+    let environment = configured
+        .map(|value| {
+            value
+                .into_string()
+                .map_err(|_| "gateway_environment_invalid")
+        })
+        .transpose()?
+        .unwrap_or_else(|| "development".to_owned())
+        .trim()
+        .to_ascii_lowercase();
+    match environment.as_str() {
+        "development" | "test" | "staging" | "production" => Ok(environment),
+        _ => Err("gateway_environment_invalid"),
+    }
+}
+
+fn require_nats_mtls(environment: &str) -> Result<bool, &'static str> {
+    let require_mtls = match env::var_os("PAYVIA_REQUIRE_MTLS") {
+        Some(value) => {
+            let value = value
+                .into_string()
+                .map_err(|_| "PAYVIA_REQUIRE_MTLS must be true or false")?;
+            match value.trim().to_ascii_lowercase().as_str() {
+                "true" => true,
+                "false" => false,
+                _ => return Err("PAYVIA_REQUIRE_MTLS must be true or false"),
+            }
+        }
+        None => false,
+    };
+    if matches!(environment, "staging" | "production") && !require_mtls {
+        return Err("PAYVIA_REQUIRE_MTLS must be true in staging and production");
+    }
+    Ok(require_mtls)
+}
+
+fn normalize_nats_url(value: &str, require_mtls: bool) -> Result<String, &'static str> {
+    let (scheme, endpoint) = value
+        .trim()
+        .split_once("://")
+        .ok_or("gateway_nats_url_invalid")?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "nats" | "tls")
+        || endpoint.is_empty()
+        || endpoint.chars().any(char::is_whitespace)
+    {
+        return Err("gateway_nats_url_invalid");
+    }
+    let scheme = if require_mtls || scheme.eq_ignore_ascii_case("tls") {
+        "tls"
+    } else {
+        "nats"
+    };
+    Ok(format!("{scheme}://{endpoint}"))
+}
+
 fn build_nats_options(
     username: String,
     password: String,
@@ -278,52 +326,31 @@ async fn wait_for_shutdown_signal() {
         }
     }
 }
-
-fn mtls_enabled() -> Result<bool, std::io::Error> {
-    match env::var("PAYVIA_REQUIRE_MTLS") {
-        Ok(value) if value.eq_ignore_ascii_case("true") => Ok(true),
-        Ok(value) if value.eq_ignore_ascii_case("false") => Ok(false),
-        Ok(_) => Err(std::io::Error::other(
-            "PAYVIA_REQUIRE_MTLS must be true or false",
-        )),
-        Err(_) => Ok(false),
-    }
-}
-
-fn normalize_nats_url(
-    value: &str,
-    tls_enabled: bool,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let (source, target, expected) = if tls_enabled {
-        ("nats://", "tls://", "tls://")
-    } else {
-        ("tls://", "nats://", "nats://")
-    };
-    let normalized = value
-        .strip_prefix(source)
-        .map(|authority| format!("{target}{authority}"))
-        .unwrap_or_else(|| value.to_owned());
-    if !normalized.starts_with(expected) || normalized[expected.len()..].is_empty() {
-        return Err("gateway NATS URL scheme does not match PAYVIA_REQUIRE_MTLS".into());
-    }
-    Ok(normalized)
-}
-
 #[cfg(test)]
 mod tests {
     use super::normalize_nats_url;
 
     #[test]
-    fn nats_url_scheme_follows_the_mtls_toggle() {
+    fn normalizes_nats_url_scheme_to_match_mtls_configuration() {
         assert_eq!(
-            normalize_nats_url("tls://nats.internal:4222", false)
-                .expect("plaintext mode downgrades NATS"),
-            "nats://nats.internal:4222"
+            normalize_nats_url("nats://localhost:4222", true),
+            Ok("tls://localhost:4222".to_owned())
         );
         assert_eq!(
-            normalize_nats_url("nats://nats.internal:4222", true).expect("TLS mode upgrades NATS"),
-            "tls://nats.internal:4222"
+            normalize_nats_url("tls://localhost:4222", false),
+            Ok("tls://localhost:4222".to_owned())
         );
-        assert!(normalize_nats_url("http://nats.internal:4222", false).is_err());
+        assert_eq!(
+            normalize_nats_url("nats://localhost:4222", false),
+            Ok("nats://localhost:4222".to_owned())
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_nats_url_scheme() {
+        assert_eq!(
+            normalize_nats_url("http://localhost:4222", false),
+            Err("gateway_nats_url_invalid")
+        );
     }
 }

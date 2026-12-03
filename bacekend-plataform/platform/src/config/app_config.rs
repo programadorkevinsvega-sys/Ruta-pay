@@ -64,8 +64,8 @@ impl AppConfig {
     /// resolves PostgreSQL and NATS credentials from AWS Secrets Manager in memory.
     pub async fn load() -> Result<Self, ConfigError> {
         let environment = value("APP_ENV", "development");
-        let require_mtls =
-            env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+
+        let require_mtls = boolean("PAYVIA_REQUIRE_MTLS", false)?;
 
         let (database_url, database_read_url) = match optional("POSTGRES_SECRET_ID") {
             Some(secret_id) => super::aws_secrets::load_postgres_urls(&secret_id).await?,
@@ -364,7 +364,9 @@ fn validate_config(config: &AppConfig) -> Result<(), ConfigError> {
             variable: "NATS_TLS_CLIENT_CERT",
         });
     }
-    if config.require_mtls && !config.nats_url.starts_with("tls://") {
+    if config.require_mtls
+        && url::Url::parse(&config.nats_url).is_ok_and(|url| url.scheme() != "tls")
+    {
         return Err(ConfigError::InvalidValue {
             variable: "PAYVIA_REQUIRE_MTLS",
         });
@@ -375,7 +377,7 @@ fn validate_config(config: &AppConfig) -> Result<(), ConfigError> {
                 .find(|(key, _)| key == "sslmode")
                 .is_none_or(|(_, value)| value != "disable")
         }) || url::Url::parse(&config.redis_url).is_ok_and(|url| url.scheme() != "redis")
-            || !config.nats_url.starts_with("nats://")
+            || url::Url::parse(&config.nats_url).is_ok_and(|url| url.scheme() != "nats")
             || redis_tls_paths.iter().any(|configured| *configured)
             || nats_tls_paths.iter().any(|configured| *configured))
     {
@@ -424,7 +426,6 @@ fn optional_database_read_url() -> Result<Option<String>, ConfigError> {
     }
     Ok(Some(value))
 }
-
 fn redis_url() -> Result<String, ConfigError> {
     let value = env::var("PLATFORM_REDIS_URL").map_err(|_| ConfigError::InvalidValue {
         variable: "PLATFORM_REDIS_URL",
@@ -471,10 +472,19 @@ fn optional_path(variable: &'static str) -> Option<PathBuf> {
 
 fn boolean(variable: &'static str, default: bool) -> Result<bool, ConfigError> {
     match env::var(variable) {
-        Ok(value) if value.eq_ignore_ascii_case("true") => Ok(true),
-        Ok(value) if value.eq_ignore_ascii_case("false") => Ok(false),
-        Ok(_) => Err(ConfigError::InvalidValue { variable }),
-        Err(_) => Ok(default),
+        Ok(value) => parse_boolean(variable, &value),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(env::VarError::NotUnicode(_)) => Err(ConfigError::InvalidValue { variable }),
+    }
+}
+
+fn parse_boolean(variable: &'static str, value: &str) -> Result<bool, ConfigError> {
+    if value.eq_ignore_ascii_case("true") {
+        Ok(true)
+    } else if value.eq_ignore_ascii_case("false") {
+        Ok(false)
+    } else {
+        Err(ConfigError::InvalidValue { variable })
     }
 }
 
