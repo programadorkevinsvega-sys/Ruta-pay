@@ -164,6 +164,10 @@ jobs:
       PLATFORM_NATS_URL: nats://127.0.0.1:4222
       NATS_USER: payvia_ci
       NATS_PASSWORD: payvia-platform-${{ github.run_id }}-${{ github.run_attempt }}-integration
+      PLATFORM_TEST_NATS_E2E_USER: payvia_ci_e2e
+      PLATFORM_TEST_NATS_E2E_PASSWORD: payvia-platform-e2e-${{ github.run_id }}-${{ github.run_attempt }}-integration
+      PLATFORM_TEST_NATS_RECOVERY_USER: payvia_ci_recovery
+      PLATFORM_TEST_NATS_RECOVERY_PASSWORD: payvia-platform-recovery-${{ github.run_id }}-${{ github.run_attempt }}-integration
     steps:
       - uses: actions/checkout@v7
       - name: Phase 0 documentary acceptance
@@ -175,6 +179,8 @@ jobs:
           echo "::add-mask::$postgres_password"
           echo "::add-mask::$REDIS_PASSWORD"
           echo "::add-mask::$NATS_PASSWORD"
+          echo "::add-mask::$PLATFORM_TEST_NATS_E2E_PASSWORD"
+          echo "::add-mask::$PLATFORM_TEST_NATS_RECOVERY_PASSWORD"
           echo "::add-mask::$redis_admin_url"
           echo "PLATFORM_TEST_REDIS_ACL_ADMIN_URL=$redis_admin_url" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -195,8 +201,34 @@ jobs:
           exit 1
       - name: Start authenticated JetStream for acceptance tests
         run: |
-          docker run --detach --name payvia-shared-infra-nats-1 --publish 4222:4222 nats:2-alpine \
-            -js --user "$NATS_USER" --pass "$NATS_PASSWORD"
+          cat > "$RUNNER_TEMP/nats.conf" <<EOF
+          port: 4222
+          jetstream { store_dir: /data }
+          authorization {
+            users: [
+              { user: "$NATS_USER", password: "$NATS_PASSWORD" }
+              {
+                user: "$PLATFORM_TEST_NATS_E2E_USER"
+                password: "$PLATFORM_TEST_NATS_E2E_PASSWORD"
+                permissions: {
+                  publish: { allow: ["payvia.platform.events.e2e.>"] }
+                  subscribe: { allow: ["_INBOX.>"] }
+                }
+              }
+              {
+                user: "$PLATFORM_TEST_NATS_RECOVERY_USER"
+                password: "$PLATFORM_TEST_NATS_RECOVERY_PASSWORD"
+                permissions: {
+                  publish: { allow: ["payvia.platform.events.acceptance.v1.>"] }
+                  subscribe: { allow: ["_INBOX.>"] }
+                }
+              }
+            ]
+          }
+          EOF
+          docker run --detach --name payvia-shared-infra-nats-1 --publish 4222:4222 \
+            --volume "$RUNNER_TEMP/nats.conf:/etc/nats/nats.conf:ro" nats:2-alpine \
+            -js -c /etc/nats/nats.conf
           for attempt in $(seq 1 30); do
             if nc -z 127.0.0.1 4222; then
               exit 0
