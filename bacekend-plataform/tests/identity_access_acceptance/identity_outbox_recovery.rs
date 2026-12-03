@@ -45,9 +45,7 @@ pub async fn verify(
         .expect("event capture lock")
         .iter()
         .find(|event| {
-            event
-                .get("event.name")
-                .is_some_and(|name| name.contains("outbox.jetstream.publish.failed"))
+            event.get("event.name").is_some_and(|name| name == "outbox.publish.failed")
                 && event
                     .get("event_id")
                     .is_some_and(|event_id| event_id.contains(&identity_failed_event_id.to_string()))
@@ -64,10 +62,23 @@ pub async fn verify(
                 )
             })
     );
-    assert!(
+    assert_eq!(
         identity_failure_diagnostic
-            .get("subject")
-            .is_some_and(|subject| subject.contains(&failed_topology.subject_prefix))
+            .get("correlation_id")
+            .map(String::as_str),
+        Some("corr_identity_jetstream_retry")
+    );
+    assert_eq!(
+        identity_failure_diagnostic
+            .get("error_category")
+            .map(String::as_str),
+        Some("dependency")
+    );
+    assert_eq!(
+        identity_failure_diagnostic
+            .get("retryable")
+            .map(String::as_str),
+        Some("true")
     );
     let identity_deferred_state: (Option<String>, bool, bool) = sqlx::query_as(
         "SELECT last_error_code,published_at IS NULL,lease_token IS NULL FROM identity_access.outbox_events WHERE event_id=$1",
