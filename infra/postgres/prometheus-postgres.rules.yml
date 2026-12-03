@@ -1,0 +1,132 @@
+groups:
+  - name: pay-core-postgres-infrastructure
+    rules:
+      - alert: PostgreSQLNodeExporterTargetDown
+        expr: up{job="pay-core-postgres-node"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: postgres-host
+        annotations:
+          summary: PostgreSQL host metrics target is down
+          description: "Prometheus cannot scrape node_exporter on {{ $labels.host }}."
+
+      - alert: PostgreSQLProcessExporterTargetDown
+        expr: up{job="pay-core-postgres-processes"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          component: postgres-host
+        annotations:
+          summary: PostgreSQL process metrics target is down
+          description: "Prometheus cannot scrape process-exporter on {{ $labels.host }}."
+
+      - alert: PostgreSQLMetricsCollectionFailed
+        expr: pay-core_postgres_metrics_collection_success{app="postgres",service="postgres"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: postgres
+        annotations:
+          summary: PostgreSQL statistics collection failed
+          description: "The local PostgreSQL statistics query failed on {{ $labels.host }}; affected database metrics are omitted rather than reported as zero."
+
+      - alert: PostgreSQLMetricsFileStale
+        expr: time() - pay-core_postgres_metrics_collection_timestamp_seconds{app="postgres",service="postgres"} > 180
+        for: 2m
+        labels:
+          severity: critical
+          component: postgres
+        annotations:
+          summary: PostgreSQL metrics file is stale
+          description: "The local PostgreSQL metrics collector has not run successfully recently on {{ $labels.host }}."
+
+      - alert: PostgreSQLUnavailable
+        expr: pay-core_postgres_up{app="postgres",service="postgres"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: postgres
+        annotations:
+          summary: PostgreSQL is unavailable
+          description: "The local PostgreSQL instance is not accepting connections on {{ $labels.host }}."
+
+      - alert: PgBouncerUnavailable
+        expr: pay-core_pgbouncer_up{app="postgres",service="postgres"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: pgbouncer
+        annotations:
+          summary: PgBouncer is unavailable
+          description: "The local PgBouncer service is not active on {{ $labels.host }}."
+
+      - alert: PostgreSQLDataDiskUsageOver90
+        expr: pay-core_postgres_data_disk_used_ratio{app="postgres",service="postgres"} > 0.90
+        for: 5m
+        labels:
+          severity: critical
+          component: postgres
+        annotations:
+          summary: PostgreSQL data disk usage is above 90%
+          description: "PostgreSQL data filesystem usage is {{ $value | humanizePercentage }} for {{ $labels.host }}."
+
+      - alert: PostgreSQLConnectionsNearLimit
+        expr: pay-core_postgres_connections{app="postgres",service="postgres"} / pay-core_postgres_max_connections{app="postgres",service="postgres"} > 0.90
+        for: 5m
+        labels:
+          severity: critical
+          component: postgres
+        annotations:
+          summary: PostgreSQL connections are near capacity
+          description: "PostgreSQL connection usage is above 90% on {{ $labels.host }}."
+
+      - alert: PostgreSQLDeadlocksDetected
+        expr: increase(pay-core_postgres_deadlocks_total{app="postgres",service="postgres"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: postgres
+        annotations:
+          summary: PostgreSQL deadlocks were detected
+          description: "PostgreSQL recorded a deadlock during the last five minutes on {{ $labels.host }}."
+
+      - alert: PostgreSQLBackupStale
+        expr: time() - pay-core_postgres_last_backup_success_timestamp_seconds{app="postgres",service="postgres"} > 8 * 24 * 60 * 60
+        for: 15m
+        labels:
+          severity: critical
+          component: postgres-backup
+        annotations:
+          summary: PostgreSQL backup verification is stale
+          description: "No successful PostgreSQL backup has been recorded in over eight days for {{ $labels.host }}."
+
+      - alert: PostgreSQLRestoreTestStale
+        expr: time() - pay-core_postgres_last_restore_test_success_timestamp_seconds{app="postgres",service="postgres"} > 35 * 24 * 60 * 60
+        for: 15m
+        labels:
+          severity: warning
+          component: postgres-backup
+        annotations:
+          summary: PostgreSQL restore verification is stale
+          description: "No successful PostgreSQL restore test has been recorded in over 35 days for {{ $labels.host }}."
+
+      - alert: PostgreSQLTLSCertificateExpiring
+        expr: pay-core_postgres_tls_earliest_expiry_timestamp_seconds{app="postgres",service="postgres"} > 0 and pay-core_postgres_tls_earliest_expiry_timestamp_seconds{app="postgres",service="postgres"} - time() < 14 * 24 * 60 * 60
+        for: 15m
+        labels:
+          severity: warning
+          component: postgres-tls
+        annotations:
+          summary: PostgreSQL TLS certificate is nearing expiry
+          description: "The earliest PostgreSQL or PgBouncer certificate expires within 14 days on {{ $labels.host }}."
+
+      - alert: PostgreSQLTLSCertificateMissing
+        expr: pay-core_postgres_tls_earliest_expiry_timestamp_seconds{app="postgres",service="postgres"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          component: postgres-tls
+        annotations:
+          summary: PostgreSQL TLS certificate expiry is unavailable
+          description: "No readable PostgreSQL or PgBouncer TLS certificate was found by the local collector on {{ $labels.host }}."

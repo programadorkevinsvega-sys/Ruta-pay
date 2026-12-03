@@ -1,0 +1,19 @@
+scrape_configs:
+  - job_name: pay-core-secretos-node
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    scheme: https
+    static_configs:
+      - targets:
+          - "SECRETOS_NODE_EXPORTER_BIND_ADDRESS:9100"
+        labels:
+          app: secretos
+          service: node-exporter
+          host: secretos
+    basic_auth:
+      username: "SECRETOS_NODE_EXPORTER_HTTP_USER"
+      password_file: SECRETOS_NODE_PROMETHEUS_PASSWORD_FILE
+    tls_config:
+      ca_file: SECRETOS_PROMETHEUS_CA_FILE
+      server_name: SECRETOS_PROMETHEUS_SERVER_NAME
+      insecure_skip_verify: false

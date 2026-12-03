@@ -5,24 +5,15 @@ use payvia_observability::telemetry::{TelemetryConfig, initialize};
 use tokio::{net::TcpListener, sync::watch};
 
 use bacekend_pasarela::{
-    metrics,
+    aws_secrets, metrics,
     reconciliation_worker::{self, ReconciliationWorkerConfig},
     webhooks::{GatewayWebhookState, load_account_registry, load_event_signing_key, router},
 };
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let environment = env::var("GATEWAY_ENV")
-        .or_else(|_| env::var("APP_ENV"))
-        .unwrap_or_else(|_| "development".to_owned())
-        .to_ascii_lowercase();
-    if !["development", "test", "staging", "production"].contains(&environment.as_str()) {
-        return Err("gateway_environment_invalid".into());
-    }
-    let require_mtls = mtls_enabled()?;
-    if matches!(environment.as_str(), "staging" | "production") && !require_mtls {
-        return Err("PAYVIA_REQUIRE_MTLS must be true in staging and production".into());
-    }
+    let environment = resolve_environment()?;
+    let require_mtls = require_nats_mtls(&environment)?;
     let release =
         env::var("GATEWAY_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_owned());
     let otlp_endpoint = env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok();
@@ -51,7 +42,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let metrics_address = env::var("GATEWAY_METRICS_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:9091".to_owned())
         .parse::<SocketAddr>()?;
-    let metrics_token = env::var("PASARELA_METRICS_TOKEN").ok();
+    let app_secrets = aws_secrets::load_gateway_app_secrets_from_env().await?;
+    let account_registry = env::var("GATEWAY_WOMPI_ACCOUNTS_JSON")
+        .map_err(|_| "GATEWAY_WOMPI_ACCOUNTS_JSON is required")?;
+    let env_metrics_token = env::var("PASARELA_METRICS_TOKEN")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let (signing_key, signing_key_id, platform_request_key, platform_request_key_id, metrics_token) =
+        match app_secrets {
+            Some(secrets) => (
+                secrets.event_signing_key,
+                secrets.event_signing_key_id,
+                secrets.platform_request_verify_key,
+                secrets.platform_request_verify_key_id,
+                env_metrics_token.or(secrets.metrics_token),
+            ),
+            None => (
+                env::var("GATEWAY_EVENT_SIGNING_KEY")
+                    .map_err(|_| "GATEWAY_EVENT_SIGNING_KEY is required")?,
+                env::var("GATEWAY_EVENT_SIGNING_KEY_ID")
+                    .map_err(|_| "GATEWAY_EVENT_SIGNING_KEY_ID is required")?,
+                env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY")
+                    .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY is required")?,
+                env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID")
+                    .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID is required")?,
+                env_metrics_token,
+            ),
+        };
     if !metrics_address.ip().is_loopback()
         && metrics_token
             .as_deref()
@@ -61,25 +78,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "PASARELA_METRICS_TOKEN must contain at least 32 bytes when metrics are exposed".into(),
         );
     }
-    let account_registry = env::var("GATEWAY_WOMPI_ACCOUNTS_JSON")
-        .map_err(|_| "GATEWAY_WOMPI_ACCOUNTS_JSON is required")?;
     let accounts = load_account_registry(&account_registry)?;
-    let signing_key = env::var("GATEWAY_EVENT_SIGNING_KEY")
-        .map_err(|_| "GATEWAY_EVENT_SIGNING_KEY is required")?;
     let signing_key = load_event_signing_key(&signing_key)?;
-    let signing_key_id = env::var("GATEWAY_EVENT_SIGNING_KEY_ID")
-        .map_err(|_| "GATEWAY_EVENT_SIGNING_KEY_ID is required")?;
-    let platform_request_key = env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY")
-        .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY is required")?;
     let platform_request_key = load_event_signing_key(&platform_request_key)?;
-    let platform_request_key_id = env::var("GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID")
-        .map_err(|_| "GATEWAY_PLATFORM_REQUEST_VERIFY_KEY_ID is required")?;
-    let configured_nats_url =
-        env::var("GATEWAY_NATS_URL").unwrap_or_else(|_| "nats://127.0.0.1:4222".to_owned());
+    let tls_paths = resolve_nats_tls_paths();
+    let has_tls = tls_paths.0.is_some() && tls_paths.1.is_some() && tls_paths.2.is_some();
+
+    if let Some(postgres_urls) = aws_secrets::load_postgres_from_env().await? {
+        tracing::info!(
+            event.name = "service.configuration.postgres_secret_loaded",
+            component = "gateway_runtime",
+            has_writer = !postgres_urls.writer().is_empty(),
+            has_reader = postgres_urls.reader().is_some()
+        );
+    }
+
+    let (configured_nats_url, nats_user, nats_password) =
+        aws_secrets::load_nats_from_env(&environment, has_tls, require_mtls).await?;
     let tls_enabled = require_mtls || environment == "production";
     let nats_url = normalize_nats_url(&configured_nats_url, tls_enabled)?;
-    let nats_user = env::var("GATEWAY_NATS_USER").unwrap_or_default();
-    let nats_password = env::var("GATEWAY_NATS_PASSWORD").unwrap_or_default();
     let mapped_identity = environment == "production"
         || (tls_enabled && nats_user.trim().is_empty() && nats_password.is_empty());
     if nats_user.trim().is_empty() != nats_password.is_empty() {
@@ -89,18 +106,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("gateway NATS credentials are invalid".into());
     }
 
-    let options = build_nats_options(nats_user, nats_password, tls_enabled, mapped_identity)
-        .map_err(|error_code| {
-            tracing::error!(
-                event.name = "service.configuration.invalid",
-                component = "gateway_runtime",
-                operation = "configure_nats_mtls",
-                error_code,
-                error_category = "configuration",
-                retryable = false
-            );
-            std::io::Error::other(error_code)
-        })?;
+    let options = build_nats_options(
+        nats_user,
+        nats_password,
+        tls_paths,
+        tls_enabled,
+        mapped_identity,
+    )
+    .map_err(|error_code| {
+        tracing::error!(
+            event.name = "service.configuration.invalid",
+            component = "gateway_runtime",
+            operation = "configure_nats_mtls",
+            error_code,
+            error_category = "configuration",
+            retryable = false
+        );
+        std::io::Error::other(error_code)
+    })?;
     let nats = options.connect(&nats_url).await.inspect_err(|error| {
         tracing::error!(
             event.name = "service.startup.dependency.failed",
@@ -148,9 +171,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         release = %release
     );
     let server_result = axum::serve(listener, router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(wait_for_shutdown_signal())
         .await;
     let _ = shutdown_tx.send(true);
     worker.await?;
@@ -161,32 +182,82 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn resolve_environment() -> Result<String, &'static str> {
+    let configured = env::var_os("GATEWAY_ENV").or_else(|| env::var_os("APP_ENV"));
+    let environment = configured
+        .map(|value| {
+            value
+                .into_string()
+                .map_err(|_| "gateway_environment_invalid")
+        })
+        .transpose()?
+        .unwrap_or_else(|| "development".to_owned())
+        .trim()
+        .to_ascii_lowercase();
+    match environment.as_str() {
+        "development" | "test" | "staging" | "production" => Ok(environment),
+        _ => Err("gateway_environment_invalid"),
+    }
+}
+
+fn require_nats_mtls(environment: &str) -> Result<bool, &'static str> {
+    let require_mtls = match env::var_os("PAYVIA_REQUIRE_MTLS") {
+        Some(value) => {
+            let value = value
+                .into_string()
+                .map_err(|_| "PAYVIA_REQUIRE_MTLS must be true or false")?;
+            match value.trim().to_ascii_lowercase().as_str() {
+                "true" => true,
+                "false" => false,
+                _ => return Err("PAYVIA_REQUIRE_MTLS must be true or false"),
+            }
+        }
+        None => false,
+    };
+    if matches!(environment, "staging" | "production") && !require_mtls {
+        return Err("PAYVIA_REQUIRE_MTLS must be true in staging and production");
+    }
+    Ok(require_mtls)
+}
+
+fn normalize_nats_url(value: &str, require_mtls: bool) -> Result<String, &'static str> {
+    let (scheme, endpoint) = value
+        .trim()
+        .split_once("://")
+        .ok_or("gateway_nats_url_invalid")?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "nats" | "tls")
+        || endpoint.is_empty()
+        || endpoint.chars().any(char::is_whitespace)
+    {
+        return Err("gateway_nats_url_invalid");
+    }
+    let scheme = if require_mtls || scheme.eq_ignore_ascii_case("tls") {
+        "tls"
+    } else {
+        "nats"
+    };
+    Ok(format!("{scheme}://{endpoint}"))
+}
+
 fn build_nats_options(
     username: String,
     password: String,
+    tls_paths: (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>),
     tls_enabled: bool,
     mapped_identity: bool,
 ) -> Result<ConnectOptions, &'static str> {
-    let root = tls_enabled
-        .then(|| env::var_os("NATS_TLS_ROOT_CA").filter(|value| !value.is_empty()))
-        .flatten();
-    let certificate = tls_enabled
-        .then(|| env::var_os("NATS_TLS_CLIENT_CERT").filter(|value| !value.is_empty()))
-        .flatten();
-    let private_key = tls_enabled
-        .then(|| env::var_os("NATS_TLS_CLIENT_KEY").filter(|value| !value.is_empty()))
-        .flatten();
+    let (root, certificate, private_key) = tls_paths;
     match (root, certificate, private_key) {
         (Some(root), Some(certificate), Some(private_key)) if mapped_identity => {
             Ok(ConnectOptions::new()
-                .add_root_certificates(PathBuf::from(root))
-                .add_client_certificate(PathBuf::from(certificate), PathBuf::from(private_key))
+                .add_root_certificates(root)
+                .add_client_certificate(certificate, private_key)
                 .require_tls(true))
         }
         (Some(root), Some(certificate), Some(private_key)) => {
             Ok(ConnectOptions::with_user_and_password(username, password)
-                .add_root_certificates(PathBuf::from(root))
-                .add_client_certificate(PathBuf::from(certificate), PathBuf::from(private_key))
+                .add_root_certificates(root)
+                .add_client_certificate(certificate, private_key)
                 .require_tls(true))
         }
         (None, None, None) if !tls_enabled => {
@@ -197,51 +268,89 @@ fn build_nats_options(
     }
 }
 
-fn mtls_enabled() -> Result<bool, std::io::Error> {
-    match env::var("PAYVIA_REQUIRE_MTLS") {
-        Ok(value) if value.eq_ignore_ascii_case("true") => Ok(true),
-        Ok(value) if value.eq_ignore_ascii_case("false") => Ok(false),
-        Ok(_) => Err(std::io::Error::other(
-            "PAYVIA_REQUIRE_MTLS must be true or false",
-        )),
-        Err(_) => Ok(false),
-    }
+fn resolve_nats_tls_paths() -> (Option<PathBuf>, Option<PathBuf>, Option<PathBuf>) {
+    let root = env::var_os("NATS_TLS_ROOT_CA")
+        .or_else(|| env::var_os("TLS_CA_BUNDLE"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let certificate = env::var_os("NATS_TLS_CLIENT_CERT")
+        .or_else(|| env::var_os("TLS_CERT"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let private_key = env::var_os("NATS_TLS_CLIENT_KEY")
+        .or_else(|| env::var_os("TLS_KEY"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    (root, certificate, private_key)
 }
 
-fn normalize_nats_url(
-    value: &str,
-    tls_enabled: bool,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let (source, target, expected) = if tls_enabled {
-        ("nats://", "tls://", "tls://")
-    } else {
-        ("tls://", "nats://", "nats://")
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(
+                    event.name = "service.shutdown.signal_registration_failed",
+                    component = "gateway_runtime",
+                    signal = "SIGTERM",
+                    error_code = %error
+                );
+                std::future::pending::<()>().await;
+            }
+        }
     };
-    let normalized = value
-        .strip_prefix(source)
-        .map(|authority| format!("{target}{authority}"))
-        .unwrap_or_else(|| value.to_owned());
-    if !normalized.starts_with(expected) || normalized[expected.len()..].is_empty() {
-        return Err("gateway NATS URL scheme does not match PAYVIA_REQUIRE_MTLS".into());
-    }
-    Ok(normalized)
-}
 
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => {
+            if let Err(error) = result {
+                tracing::error!(
+                    event.name = "service.shutdown.signal_failed",
+                    component = "gateway_runtime",
+                    signal = "SIGINT",
+                    error_code = %error
+                );
+            }
+        }
+        _ = terminate => {
+            tracing::info!(
+                event.name = "service.shutdown.signal_received",
+                component = "gateway_runtime",
+                signal = "SIGTERM"
+            );
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::normalize_nats_url;
 
     #[test]
-    fn nats_url_scheme_follows_the_mtls_toggle() {
+    fn normalizes_nats_url_scheme_to_match_mtls_configuration() {
         assert_eq!(
-            normalize_nats_url("tls://nats.internal:4222", false)
-                .expect("plaintext mode downgrades NATS"),
-            "nats://nats.internal:4222"
+            normalize_nats_url("nats://localhost:4222", true),
+            Ok("tls://localhost:4222".to_owned())
         );
         assert_eq!(
-            normalize_nats_url("nats://nats.internal:4222", true).expect("TLS mode upgrades NATS"),
-            "tls://nats.internal:4222"
+            normalize_nats_url("tls://localhost:4222", false),
+            Ok("tls://localhost:4222".to_owned())
         );
-        assert!(normalize_nats_url("http://nats.internal:4222", false).is_err());
+        assert_eq!(
+            normalize_nats_url("nats://localhost:4222", false),
+            Ok("nats://localhost:4222".to_owned())
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_nats_url_scheme() {
+        assert_eq!(
+            normalize_nats_url("http://localhost:4222", false),
+            Err("gateway_nats_url_invalid")
+        );
     }
 }

@@ -212,7 +212,12 @@ jobs:
                 user: "$PLATFORM_TEST_NATS_E2E_USER"
                 password: "$PLATFORM_TEST_NATS_E2E_PASSWORD"
                 permissions: {
-                  publish: { allow: ["payvia.platform.events.e2e.>"] }
+                  publish: {
+                    allow: [
+                      "payvia.platform.events.e2e.>",
+                      "payvia.platform.events.*.v1.>"
+                    ]
+                  }
                   subscribe: { allow: ["_INBOX.>"] }
                 }
               }

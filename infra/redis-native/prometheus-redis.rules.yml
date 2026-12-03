@@ -1,0 +1,92 @@
+groups:
+  - name: pay-core-redis
+    rules:
+      - alert: RedisExporterTargetDown
+        expr: up{job="pay-core-redis"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: redis
+        annotations:
+          summary: Redis exporter target is down
+          description: "Prometheus cannot scrape Redis on {{ $labels.instance }}."
+
+      - alert: RedisNodeExporterTargetDown
+        expr: up{job="pay-core-redis-node"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: redis-host
+        annotations:
+          summary: Redis host node_exporter target is down
+          description: "Prometheus cannot scrape host metrics on {{ $labels.host }}."
+
+      - alert: RedisProcessExporterTargetDown
+        expr: up{job="pay-core-redis-processes"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          component: redis-host
+        annotations:
+          summary: Redis host process-exporter target is down
+          description: "Prometheus cannot scrape process metrics on {{ $labels.host }}."
+
+      - alert: RedisScrapeError
+        expr: redis_exporter_last_scrape_error == 1
+        for: 2m
+        labels:
+          severity: warning
+          component: redis
+        annotations:
+          summary: Redis exporter scrape failed
+          description: "Redis metrics collection is failing on {{ $labels.instance }}."
+
+      - alert: RedisMemoryUsageOver90
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.90
+        for: 5m
+        labels:
+          severity: critical
+          component: redis
+        annotations:
+          summary: Redis memory usage is above 90%
+          description: "Redis is using {{ $value | humanizePercentage }} of configured memory on {{ $labels.instance }}."
+
+      - alert: RedisEvictions
+        expr: rate(redis_evicted_keys_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: redis
+        annotations:
+          summary: Redis is evicting keys
+          description: "Redis has evicted keys during the last 5 minutes on {{ $labels.instance }}."
+
+      - alert: RedisRejectedConnections
+        expr: increase(redis_rejected_connections_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          component: redis
+        annotations:
+          summary: Redis rejected connections
+          description: "Redis rejected at least one connection during the last 5 minutes on {{ $labels.instance }}."
+
+      - alert: RedisSlowlogGrowing
+        expr: increase(redis_slowlog_length[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          component: redis
+        annotations:
+          summary: Redis slowlog is growing
+          description: "Redis recorded slow commands during the last 5 minutes on {{ $labels.instance }}."
+
+      - alert: RedisConnectionSaturation
+        expr: redis_connected_clients / redis_config_maxclients > 0.90
+        for: 5m
+        labels:
+          severity: critical
+          component: redis
+        annotations:
+          summary: Redis connections are above 90%
+          description: "Redis client connections are near the configured limit on {{ $labels.instance }}."

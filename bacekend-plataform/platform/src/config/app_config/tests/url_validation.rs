@@ -15,6 +15,17 @@ fn database_url_rejects_missing_host_credentials_and_sensitive_query_parameters(
 }
 
 #[test]
+fn database_url_allows_bounded_tls_certificate_paths() {
+    let path = "a".repeat(512);
+    let valid = format!("postgres://tester:secret@db.internal/payvia?sslrootcert={path}");
+    assert!(validate_database_url(&valid));
+
+    let path = "a".repeat(513);
+    let invalid = format!("postgres://tester:secret@db.internal/payvia?sslrootcert={path}");
+    assert!(!validate_database_url(&invalid));
+}
+
+#[test]
 fn redis_url_rejects_query_fragment_missing_password_and_unsupported_scheme() {
     for value in [
         "redis://redis.internal/0",

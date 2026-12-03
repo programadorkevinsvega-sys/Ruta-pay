@@ -1,0 +1,12 @@
+process_names:
+  - name: "{{.Comm}}"
+    comm:
+      - postgres
+      - pgbouncer
+      - node_exporter
+      - process-exporte
+      - dockerd
+      - containerd
+      - systemd
+      - systemd-journal
+      - cron

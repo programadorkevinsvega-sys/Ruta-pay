@@ -1,0 +1,110 @@
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13133
+  pprof:
+    endpoint: 127.0.0.1:1777
+  zpages:
+    endpoint: 127.0.0.1:55679
+
+receivers:
+  otlp/local:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+        max_recv_msg_size_mib: 8
+        keepalive:
+          server_parameters:
+            max_connection_age: 10m
+            max_connection_age_grace: 5m
+      http:
+        endpoint: 127.0.0.1:4318
+        max_request_body_size: 8388608
+  otlp/tailscale:
+    protocols:
+      grpc:
+        endpoint: 100.71.13.34:4317
+        max_recv_msg_size_mib: 8
+        keepalive:
+          server_parameters:
+            max_connection_age: 10m
+            max_connection_age_grace: 5m
+      http:
+        endpoint: 100.71.13.34:4318
+        max_request_body_size: 8388608
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 1024
+    spike_limit_mib: 256
+  resource/defaults:
+    attributes:
+      - key: service.namespace
+        value: uncategorized
+        action: insert
+      - key: deployment.environment
+        value: production
+        action: insert
+  batch:
+    timeout: 5s
+    send_batch_size: 1024
+    send_batch_max_size: 2048
+
+exporters:
+  otlp_grpc/tempo:
+    endpoint: 127.0.0.1:4327
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 1000
+  prometheus:
+    endpoint: 127.0.0.1:9464
+    send_timestamps: true
+    enable_open_metrics: true
+    add_metric_suffixes: true
+  otlp_http/loki:
+    endpoint: http://127.0.0.1:3100/otlp
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    sending_queue:
+      enabled: true
+      num_consumers: 4
+      queue_size: 1000
+
+service:
+  extensions: [health_check, pprof, zpages]
+  telemetry:
+    logs:
+      level: info
+      encoding: json
+    metrics:
+      level: detailed
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: 8888
+  pipelines:
+    traces:
+      receivers: [otlp/local, otlp/tailscale]
+      processors: [memory_limiter, resource/defaults, batch]
+      exporters: [otlp_grpc/tempo]
+    metrics:
+      receivers: [otlp/local, otlp/tailscale]
+      processors: [memory_limiter, resource/defaults, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp/local, otlp/tailscale]
+      processors: [memory_limiter, resource/defaults, batch]
+      exporters: [otlp_http/loki]

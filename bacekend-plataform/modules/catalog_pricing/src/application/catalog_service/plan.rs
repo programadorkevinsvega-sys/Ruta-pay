@@ -48,7 +48,7 @@ impl CatalogService {
         })
     }
     pub async fn list_plans(&self, actor_id: Uuid) -> Result<Vec<Plan>, CatalogServiceError> {
-        let mut transaction = self.pool.begin().await?;
+        let mut transaction = self.read_pool.begin().await?;
         set_operator_context(&mut transaction, actor_id).await?;
         let rows = sqlx::query_as::<_, (Uuid, String, String, String, String, DateTime<Utc>)>(
             "SELECT id,slug,name,description,status,created_at              FROM catalog_pricing.plans ORDER BY created_at,id",

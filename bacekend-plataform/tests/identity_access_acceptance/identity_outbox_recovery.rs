@@ -45,9 +45,7 @@ pub async fn verify(
         .expect("event capture lock")
         .iter()
         .find(|event| {
-            event
-                .get("event.name")
-                .is_some_and(|name| name.contains("outbox.jetstream.publish.failed"))
+            event.get("event.name").is_some_and(|name| name == "outbox.publish.failed")
                 && event
                     .get("event_id")
                     .is_some_and(|event_id| event_id.contains(&identity_failed_event_id.to_string()))
@@ -64,8 +62,48 @@ pub async fn verify(
                 )
             })
     );
-    assert!(
+    assert_eq!(
         identity_failure_diagnostic
+            .get("correlation_id")
+            .map(String::as_str),
+        Some("corr_identity_jetstream_retry")
+    );
+    assert_eq!(
+        identity_failure_diagnostic
+            .get("error_category")
+            .map(String::as_str),
+        Some("dependency")
+    );
+    assert_eq!(
+        identity_failure_diagnostic
+            .get("retryable")
+            .map(String::as_str),
+        Some("true")
+    );
+    let identity_subject_diagnostic = captured_events
+        .lock()
+        .expect("event capture lock")
+        .iter()
+        .find(|event| {
+            event
+                .get("event.name")
+                .is_some_and(|name| name == "outbox.jetstream.publish.failed")
+                && event
+                    .get("event_id")
+                    .is_some_and(|event_id| event_id.contains(&identity_failed_event_id.to_string()))
+        })
+        .cloned()
+        .expect("JetStream publish diagnostic includes the failed event");
+    assert_eq!(
+        identity_subject_diagnostic
+            .get("error_code")
+            .map(String::as_str),
+        identity_failure_diagnostic
+            .get("error_code")
+            .map(String::as_str)
+    );
+    assert!(
+        identity_subject_diagnostic
             .get("subject")
             .is_some_and(|subject| subject.contains(&failed_topology.subject_prefix))
     );

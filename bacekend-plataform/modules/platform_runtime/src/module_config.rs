@@ -48,6 +48,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 pub struct RuntimeModuleDependencies {
     pub pool: sqlx::PgPool,
+    pub read_pool: sqlx::PgPool,
     pub redis: ConnectionManager,
     pub redis_client: redis::Client,
     pub identity_client: IdentityAccessGrpcClient<tonic::transport::Channel>,
@@ -65,16 +66,27 @@ where
 {
     let RuntimeModuleDependencies {
         pool,
+        read_pool,
         redis,
         redis_client,
         identity_client,
         catalog_client,
         tenant_client,
     } = dependencies;
+    tracing::info!(
+        event.name = "service.dependency.pool.ready",
+        component = "platform_runtime",
+        dependency = "postgresql",
+        role = "reader",
+        connections = read_pool.size(),
+        idle_connections = read_pool.num_idle()
+    );
     let identity_port = Arc::new(IdentityAccessGrpcAdapter::new(identity_client.clone()));
-    let tenant_service = TenantService::new(pool.clone(), identity_port);
-    let catalog_api =
-        CatalogPricingApi::new(CatalogService::new(pool.clone()), identity_client.clone());
+    let tenant_service = TenantService::new(pool.clone(), read_pool.clone(), identity_port);
+    let catalog_api = CatalogPricingApi::new(
+        CatalogService::new(pool.clone(), read_pool),
+        identity_client.clone(),
+    );
     let entitlements_api = EntitlementsQuotasApi::new(
         EntitlementService::new(pool.clone()),
         identity_client.clone(),

@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: ENSAMBRIA
+    orgId: 1
+    folder: ENSAMBRIA
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/ensambria/dashboards

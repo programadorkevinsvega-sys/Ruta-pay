@@ -1,0 +1,24 @@
+[Unit]
+Description=OpenTelemetry Collector Contrib
+Wants=network-online.target
+After=network-online.target tailscaled.service loki.service tempo.service
+
+[Service]
+Type=simple
+User=otelcol
+Group=otelcol
+ExecStart=/usr/local/bin/otelcol-contrib --config=/etc/otelcol-contrib/config.yaml
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/etc/otelcol-contrib
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

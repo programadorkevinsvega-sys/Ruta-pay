@@ -1,0 +1,12 @@
+process_names:
+  - name: "{{.Comm}}"
+    comm:
+      - redis-server
+      - prometheus-redi
+      - node_exporter
+      # Linux comm is limited to 15 visible characters.
+      - process-exporte
+      - systemd
+      - systemd-journal
+      - sshd
+      - cron

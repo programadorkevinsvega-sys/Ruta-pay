@@ -1,0 +1,25 @@
+[Unit]
+Description=Grafana Loki log aggregation service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=loki
+Group=loki
+ExecStart=/usr/local/bin/loki -config.file=/etc/loki/config.yaml
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/etc/loki
+ReadWritePaths=/var/lib/loki
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

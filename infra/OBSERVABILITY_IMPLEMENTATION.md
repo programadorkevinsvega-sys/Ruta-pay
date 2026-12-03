@@ -2,7 +2,7 @@
 
 ## Alcance y estado
 
-Este plan sigue las ocho fases del prompt de observabilidad y cubre los dos binarios Rust desplegables de forma independiente. La aplicación continúa ejecutándose como binario nativo; el Compose raíz conserva la infraestructura compartida de desarrollo y añade Alertmanager como servicio opcional. Las configuraciones de producción del stack de observabilidad están aisladas en `infra/production/observability/`.
+Este plan sigue las ocho fases del prompt de observabilidad y cubre los dos binarios Rust desplegables de forma independiente. La aplicación continúa ejecutándose como binario nativo; el Compose raíz conserva la infraestructura compartida de desarrollo y añade Alertmanager como servicio opcional. La infraestructura de observabilidad de staging y producción la opera pay-core fuera de este repositorio; el contrato de conexión de los servicios está en [`CONNECT-SERVICE.md`](CONNECT-SERVICE.md).
 
 La auditoría inicial se contrastó con el HEAD `be07fce` de `feat/phase-4-payment-lifecycle-persistence`, la rama del PR #12. CI run [#1185](https://github.com/programadorkevinsvega-sys/Ruta-pay/actions/runs/42543013723) terminó correctamente en el SHA auditado, pero no verifica la propagación completa de callbacks, JetStream, workers, Sentry ni el flujo de alertas.
 

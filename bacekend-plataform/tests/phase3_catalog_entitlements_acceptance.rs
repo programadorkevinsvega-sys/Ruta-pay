@@ -16,6 +16,8 @@ mod jetstream;
 mod legacy_idempotency;
 #[path = "phase3_catalog_entitlements_acceptance/quota.rs"]
 mod quota;
+#[path = "phase3_catalog_entitlements_acceptance/routing.rs"]
+mod routing;
 #[path = "phase3_catalog_entitlements_acceptance/versioning.rs"]
 mod versioning;
 
@@ -26,6 +28,7 @@ async fn phase_three_real_postgres_limits_replay_concurrency_versioning_rls_and_
     legacy_idempotency::verify(&fixture).await;
     concurrency::verify(&fixture).await;
     versioning::verify(&fixture).await;
+    routing::verify(&fixture).await;
     immutability::verify(&fixture).await;
     atomicity::verify(&fixture).await;
     jetstream::verify(&fixture).await;

@@ -4,9 +4,13 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+aws-config.workspace = true
+aws-sdk-secretsmanager.workspace = true
 payvia-observability = { path = "../../crates/observability" }
 metrics-exporter-prometheus.workspace = true
 axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 opentelemetry.workspace = true
 sentry.workspace = true

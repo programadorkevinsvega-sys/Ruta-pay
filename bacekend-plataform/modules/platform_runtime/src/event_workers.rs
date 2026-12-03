@@ -1,12 +1,13 @@
 mod billing_usage_consumer;
 mod consumers;
 mod membership_consumer;
+mod nats_auth;
 mod realtime_consumer;
 mod relays;
 
-use async_nats::{ConnectOptions, jetstream};
+use async_nats::jetstream;
 use sqlx::PgPool;
-use std::{env, path::PathBuf, time::Duration};
+use std::{env, time::Duration};
 use tokio::{sync::watch, time};
 
 use self::{
@@ -15,6 +16,7 @@ use self::{
         ensure_billing_usage_consumer, ensure_membership_consumer, ensure_realtime_consumer,
     },
     membership_consumer::run_membership_consumer,
+    nats_auth::{build_nats_options, uses_certificate_identity},
     realtime_consumer::run_realtime_consumer,
     relays::run_relays,
 };
@@ -26,6 +28,12 @@ pub enum NatsAuthentication {
     CertificateMapped,
 }
 
+#[derive(Clone, Default)]
+pub struct GatewaySigningCredentials {
+    pub request_signing_key: Option<String>,
+    pub request_signing_key_id: Option<String>,
+}
+
 pub async fn run(
     pool: PgPool,
     redis_client: redis::Client,
@@ -34,11 +42,33 @@ pub async fn run(
     password: String,
     shutdown: watch::Receiver<bool>,
 ) {
-    let certificate_mapped = env::var("APP_ENV")
-        .is_ok_and(|value| value.eq_ignore_ascii_case("production"))
-        || (env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
-            && username.trim().is_empty()
-            && password.is_empty());
+    run_with_gateway_signing(
+        pool,
+        redis_client,
+        url,
+        username,
+        password,
+        GatewaySigningCredentials::default(),
+        shutdown,
+    )
+    .await;
+}
+/// Runs the platform event workers using gateway signing credentials loaded in memory.
+pub async fn run_with_gateway_signing(
+    pool: PgPool,
+    redis_client: redis::Client,
+    url: String,
+    username: String,
+    password: String,
+    signing: GatewaySigningCredentials,
+    shutdown: watch::Receiver<bool>,
+) {
+    let production_identity =
+        env::var("APP_ENV").is_ok_and(|value| value.eq_ignore_ascii_case("production"));
+    let mtls_required =
+        env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
+    let certificate_mapped =
+        uses_certificate_identity(production_identity, mtls_required, &username, &password);
     let authentication = if certificate_mapped {
         NatsAuthentication::CertificateMapped
     } else {
@@ -59,7 +89,18 @@ pub async fn run(
             return;
         }
     };
-    run_with_topology(pool, redis_client, url, authentication, shutdown, topology).await;
+    run_with_topology_and_signing(
+        pool,
+        redis_client,
+        NatsWorkerConfig {
+            url,
+            authentication,
+            signing,
+        },
+        shutdown,
+        topology,
+    )
+    .await;
 }
 
 /// Runs a complete event runtime against an explicit, isolated topology.
@@ -70,9 +111,43 @@ pub async fn run_with_topology(
     redis_client: redis::Client,
     url: String,
     authentication: NatsAuthentication,
+    shutdown: watch::Receiver<bool>,
+    topology: EventTopology,
+) {
+    run_with_topology_and_signing(
+        pool,
+        redis_client,
+        NatsWorkerConfig {
+            url,
+            authentication,
+            signing: GatewaySigningCredentials::default(),
+        },
+        shutdown,
+        topology,
+    )
+    .await;
+}
+
+struct NatsWorkerConfig {
+    url: String,
+    authentication: NatsAuthentication,
+    signing: GatewaySigningCredentials,
+}
+
+async fn run_with_topology_and_signing(
+    pool: PgPool,
+    redis_client: redis::Client,
+    nats: NatsWorkerConfig,
     mut shutdown: watch::Receiver<bool>,
     topology: EventTopology,
 ) {
+    let NatsWorkerConfig {
+        url,
+        authentication,
+        signing,
+    } = nats;
+    let gateway_request_signing_key = signing.request_signing_key;
+    let gateway_request_signing_key_id = signing.request_signing_key_id;
     let mut backoff = Duration::from_secs(1);
     loop {
         let options = match build_nats_options(authentication.clone()) {
@@ -227,7 +302,14 @@ pub async fn run_with_topology(
         let mut workers_shutdown = shutdown.clone();
         tokio::select! {
             result = workers_shutdown.changed() => if result.is_err() || *workers_shutdown.borrow() { return; },
-            _ = run_relays(pool.clone(), jetstream, topology.subject_prefix.clone(), shutdown.clone()) => {},
+            _ = run_relays(
+                pool.clone(),
+                jetstream,
+                topology.subject_prefix.clone(),
+                gateway_request_signing_key.clone(),
+                gateway_request_signing_key_id.clone(),
+                shutdown.clone(),
+            ) => {},
             _ = run_membership_consumer(pool.clone(), consumer, shutdown.clone()) => {},
             _ = run_realtime_consumer(pool.clone(), redis_client.clone(), realtime_consumer, shutdown.clone()) => {},
             _ = run_billing_usage_consumer(pool.clone(), billing_consumer, shutdown.clone()) => {},
@@ -239,59 +321,5 @@ pub async fn run_with_topology(
             retryable = true
         );
         backoff = Duration::from_secs(1);
-    }
-}
-
-fn build_nats_options(authentication: NatsAuthentication) -> Result<ConnectOptions, &'static str> {
-    let certificate_mapped = matches!(&authentication, NatsAuthentication::CertificateMapped);
-    let environment = env::var("APP_ENV").unwrap_or_else(|_| "development".to_owned());
-    let secure_environment = matches!(
-        environment.to_ascii_lowercase().as_str(),
-        "staging" | "production"
-    );
-    let mtls_required =
-        env::var("PAYVIA_REQUIRE_MTLS").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
-    if secure_environment && !mtls_required {
-        return Err("platform_nats_mtls_required_for_environment");
-    }
-    if environment.eq_ignore_ascii_case("production") && !certificate_mapped {
-        return Err("platform_nats_certificate_identity_required");
-    }
-    let tls_enabled = mtls_required || certificate_mapped;
-    let root = tls_enabled
-        .then(|| env::var_os("NATS_TLS_ROOT_CA").filter(|value| !value.is_empty()))
-        .flatten();
-    let certificate = tls_enabled
-        .then(|| env::var_os("NATS_TLS_CLIENT_CERT").filter(|value| !value.is_empty()))
-        .flatten();
-    let private_key = tls_enabled
-        .then(|| env::var_os("NATS_TLS_CLIENT_KEY").filter(|value| !value.is_empty()))
-        .flatten();
-    match (root, certificate, private_key, authentication) {
-        (
-            Some(root),
-            Some(certificate),
-            Some(private_key),
-            NatsAuthentication::CertificateMapped,
-        ) => Ok(ConnectOptions::new()
-            .add_root_certificates(PathBuf::from(root))
-            .add_client_certificate(PathBuf::from(certificate), PathBuf::from(private_key))
-            .require_tls(true)),
-        (
-            Some(root),
-            Some(certificate),
-            Some(private_key),
-            NatsAuthentication::UserPassword { username, password },
-        ) => Ok(ConnectOptions::with_user_and_password(username, password)
-            .add_root_certificates(PathBuf::from(root))
-            .add_client_certificate(PathBuf::from(certificate), PathBuf::from(private_key))
-            .require_tls(true)),
-        (None, None, None, NatsAuthentication::UserPassword { username, password })
-            if !tls_enabled =>
-        {
-            Ok(ConnectOptions::with_user_and_password(username, password))
-        }
-        (None, None, None, _) => Err("platform_nats_mtls_required"),
-        _ => Err("platform_nats_mtls_configuration_incomplete"),
     }
 }

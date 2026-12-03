@@ -159,7 +159,7 @@ La prueba se ejecuta en el nivel que demuestra la garantía: unitario/propiedad,
 - [ ] **3.11 Contrato normalizado de pago:** `payment_method` usa unión discriminada versionada `card|pse|crypto`; settlement cripto es decimal string aparte del amount comercial entero y no copia payloads crudos.
 - [ ] **3.12 Seguridad inter-backend:** identidad de servicio mTLS rotatoria, autorización por método/scope, validación tipos/tamaño/claims, timeouts, rate limits, retries idempotentes y pruebas negativas/recuperación.
 
-**Criterio de salida:** contratos inter-backend, vault de credenciales y autorización pasan aceptación; credenciales nunca aparecen en claro o en eventos; cada adapter habilitado pasa suite común contra sandbox/protocolo oficial; métodos card/PSE/crypto normalizados y versionados; concurrencia de idempotencia no duplica efectos. Añadir un proveedor no modifica adapters existentes y ningún request cruza la frontera sin autorización vigente.
+**Criterio de salida:** contratos inter-backend, almacén cifrado de credenciales y autorización pasan aceptación; credenciales nunca aparecen en claro o en eventos; cada adapter habilitado pasa suite común contra sandbox/protocolo oficial; métodos card/PSE/crypto normalizados y versionados; concurrencia de idempotencia no duplica efectos. Añadir un proveedor no modifica adapters existentes y ningún request cruza la frontera sin autorización vigente.
 
 ---
 

@@ -51,7 +51,7 @@ En callbacks, el proveedor llama el endpoint público del adapter correspondient
 
 Stack objetivo: Rust/Tokio, `tonic`/`prost`, clientes HTTP async, PostgreSQL/SQLx, NATS JetStream/Outbox, Redis solo cuando se justifique con TTL, OpenTelemetry y Sentry. Cada integración real requiere cuenta elegible y credenciales del sandbox oficial del proveedor.
 
-El paquete binario ya inicia un servidor HTTP Axum y un worker durable JetStream. El módulo `wompi` verifica callbacks y consulta transacciones; `webhooks` expone `POST /v1/webhooks/wompi/{account_reference}`. Esto es un slice de callback/reconciliación, no un adapter de cobro completo: no crea transacciones/cargos, no incluye aún vault cifrado de credenciales ni aceptación Sandbox.
+El paquete binario ya inicia un servidor HTTP Axum y un worker durable JetStream. El módulo `wompi` verifica callbacks y consulta transacciones; `webhooks` expone `POST /v1/webhooks/wompi/{account_reference}`. Esto es un slice de callback/reconciliación, no un adapter de cobro completo: no crea transacciones/cargos, no incluye aún el almacén cifrado de credenciales ni aceptación Sandbox.
 
 ## API de servicio y callbacks
 
@@ -69,7 +69,7 @@ Cada protocolo conserva su autenticación propia. Binance Pay documenta una firm
 
 Este backend no abre WebSockets para los usuarios ni envía los webhooks de negocio a los servidores de comercios. Publica el resultado técnico verificado hacia plataforma por Outbox/NATS JetStream; plataforma procesa la transición y su módulo `realtime` notifica a los clientes vía BFF. La entrega de eventos salientes al comercio y la firma `X-Payvia-Signature` pertenecen al backend de plataforma.
 
-La arquitectura objetivo requiere que plataforma remita altas, rotaciones y revocaciones al módulo `gateway_credentials` por gRPC mTLS y grants ligados a operación. Ese vault aún no está implementado. El slice actual carga secretos de Wompi desde configuración de entorno al iniciar el gateway; no se envían secretos por NATS ni se escriben en eventos/logs. En producción, el certificado cliente NATS se mapea al usuario autorizado mediante su SAN DNS (`verify_and_map`); no se usa una contraseña NATS compartida. `PAYVIA_REQUIRE_MTLS=true` fuerza el fallo cerrado si faltan CA, certificado o clave. En desarrollo se conservan usuario y contraseña. La identidad/grants completos por comando gRPC siguen pendientes de su fase de implementación.
+La arquitectura objetivo requiere que plataforma remita altas, rotaciones y revocaciones de credenciales tenant al módulo `gateway_credentials` por gRPC/mTLS y grants ligados a operación. Ese almacén cifrado aún no está implementado. **Desfase actual:** el proceso carga al iniciar una lista estática `wompi_accounts` desde `GATEWAY_WOMPI_ACCOUNTS_JSON`, configurada fuera de AWS y de Git; sus entradas incluyen `tenant_id`, `event_secret` y `private_key`. Es un bootstrap transitorio requerido por callbacks y reconciliación, no el flujo del panel ni el diseño objetivo. `GATEWAY_APP_SECRET_ID` contiene únicamente secretos operativos de firma/verificación entre servicios y un token opcional de métricas; no admite registros ni credenciales de tenants. No se envían secretos por NATS ni se escriben en eventos/logs. En producción, el certificado cliente NATS se mapea al usuario autorizado mediante su SAN DNS (`verify_and_map`); no se usa una contraseña NATS compartida. `PAYVIA_REQUIRE_MTLS=true` fuerza el fallo cerrado si faltan CA, certificado o clave. En desarrollo se conservan usuario y contraseña. La identidad/grants completos por comando gRPC siguen pendientes de su fase de implementación.
 
 ### Matriz de identidad NATS de producción
 
@@ -82,7 +82,7 @@ La arquitectura objetivo requiere que plataforma remita altas, rotaciones y revo
 
 ## Instalación
 
-El binario puede iniciarse con `cargo run -p bacekend-pasarela` cuando se hayan configurado sus variables de aplicación. En desarrollo se requieren `GATEWAY_NATS_USER` y `GATEWAY_NATS_PASSWORD`; en producción la identidad se deriva del certificado, por lo que configura `PAYVIA_REQUIRE_MTLS=true`, `NATS_TLS_ROOT_CA`, `NATS_TLS_CLIENT_CERT`, `NATS_TLS_CLIENT_KEY` y un NATS `authorization.conf` cuyo usuario tenga el SAN DNS del certificado. El JSON de cada cuenta Wompi contiene `account_reference`, `tenant_id`, `environment`, `event_secret` y `private_key`; estos valores deben suministrarse desde el gestor de secretos de despliegue, nunca versionarse ni loguearse. La observabilidad acepta `GATEWAY_SENTRY_DSN` y opcionalmente `SENTRY_TRACES_SAMPLE_RATE` (`0` a `1`); omite el DSN hasta tener uno válido y no definas la variable vacía. Para desarrollo puedes guardar los secretos en `bacekend-pasarela/.env` (ignorado por Git) y exportarlos al proceso al iniciar el binario. El inicio verificable del proceso no equivale a aceptar cobros en producción: falta operar el adapter saliente y ejecutar aceptación contra Wompi Sandbox con credenciales válidas.
+El binario puede iniciarse con `cargo run -p bacekend-pasarela` cuando se hayan configurado sus variables de aplicación. En desarrollo se requieren `GATEWAY_NATS_USER` y `GATEWAY_NATS_PASSWORD`; en staging/producción la identidad puede derivarse del certificado, por lo que configura `PAYVIA_REQUIRE_MTLS=true`, las rutas TLS y un NATS `authorization.conf` cuyo usuario tenga el SAN DNS del certificado. El bootstrap carga el JSON de cuentas Wompi desde `GATEWAY_WOMPI_ACCOUNTS_JSON`, una variable de configuración protegida fuera de AWS y Git. Cada registro contiene `account_reference`, `tenant_id`, `environment`, `event_secret` y `private_key`; se trata de una limitación transitoria hasta implementar y aceptar `gateway_credentials`. `GATEWAY_APP_SECRET_ID` se reserva para claves operativas de servicio; los payloads con `wompi_accounts` se rechazan. No versionar ni loguear esos valores. La observabilidad acepta `GATEWAY_SENTRY_DSN` y opcionalmente `SENTRY_TRACES_SAMPLE_RATE` (`0` a `1`); omite el DSN hasta tener uno válido y no definas la variable vacía. Para desarrollo puedes guardar secretos en `bacekend-pasarela/.env` (ignorado por Git) y exportarlos al proceso al iniciar el binario. El inicio verificable del proceso no equivale a aceptar cobros en producción: falta operar el adapter saliente y ejecutar aceptación contra Wompi Sandbox con credenciales válidas.
 
 El binario no carga `.env` automáticamente. Desde la raíz del repositorio, exporta el archivo local antes de iniciarlo:
 
@@ -94,6 +94,20 @@ cargo run -p bacekend-pasarela
 ```
 
 La lista completa de variables del binario está en [`.env.example`](.env.example). Para producción, instala una copia privada como `bacekend-pasarela/.env`, configura permisos `0600` y reemplaza los valores requeridos con credenciales del entorno y del sandbox/producción oficial de Wompi que corresponda. La plantilla usa HTTP `0.0.0.0:18081` y métricas loopback `127.0.0.1:19091`, puertos comprobados como libres en la VM de aplicación `192.0.2.123` el 2026-11-08. Los servicios existentes usan, entre otros, los puertos `3000–3002`; Ruta-pay no los reutiliza. Restringe el tráfico HTTP entrante de pasarela a través del firewall y del proxy de confianza. Si se requiere scrape remoto, enlaza métricas a `0.0.0.0:19091` y permite acceso solo desde el scraper autenticado. La asignación conjunta de puertos y el enrutamiento del frontend de Ruta-pay están descritos en la [guía de despliegue de plataforma](../bacekend-plataform/deploy/README.md). Las claves HMAC y credenciales de NATS deben coincidir con la configuración coordinada de plataforma; no uses los ejemplos de desarrollo ni registres secretos en Git. Sentry se habilita cuando agregues un DSN válido como `GATEWAY_SENTRY_DSN`.
+
+### Contrato de arranque NATS
+
+`GATEWAY_ENV` tiene prioridad sobre `APP_ENV`; si ambas faltan, se usa `development`. Los valores aceptados son `development`, `test`, `staging` y `production`, sin distinguir mayúsculas. `staging` y `production` requieren `PAYVIA_REQUIRE_MTLS=true`; otros valores para esa variable se rechazan.
+
+Con mTLS habilitado, el gateway normaliza la URL de NATS a `tls://` y requiere CA, certificado cliente y clave privada. Sin mTLS, conserva `tls://` si se configuró explícitamente y mantiene `nats://` para conexiones sin TLS. En los entornos sin identidad mapeada por certificado, el usuario y la contraseña de NATS deben configurarse juntos; la contraseña requiere al menos 32 bytes. Este cambio solo afecta la configuración de conexión: no modifica eventos, Outbox ni consumidores, y no cambia `GATEWAY_WOMPI_ACCOUNTS_JSON` ni carga credenciales de proveedores de tenants desde AWS.
+
+| Frontera | Decisión de este cambio |
+|---|---|
+| PostgreSQL / migraciones | No hay estado persistido ni migraciones nuevas. |
+| HTTP / BFF / gRPC | No cambian endpoints, contratos ni frontends; es configuración de arranque. |
+| Redis | No se usa en esta ruta de configuración. |
+| NATS JetStream / Outbox | Cambian autenticación, TLS y esquema de URL del cliente existente; no cambia el flujo durable ni su esquema. |
+| Realtime | No cambia estado persistido visible ni el contrato realtime. |
 
 ## Límite de negocio
 
@@ -119,7 +133,7 @@ Agregar una pasarela: crear el crate/módulo dueño, definir su descriptor y esq
 
 ## Seguridad y observabilidad
 
-Verificar protocolo oficial por proveedor; no asumir HMAC uniforme. Preservar bytes originales, usar comparación segura, tolerar/rechazar replay conforme al contrato, limitar tamaño, validar entorno/cuenta y no procesar payload de negocio antes de autenticar. Credenciales se cifran y rotan; no se devuelven a browser ni aparecen en logs.
+Verificar protocolo oficial por proveedor; no asumir HMAC uniforme. Preservar bytes originales, usar comparación segura, tolerar/rechazar replay conforme al contrato, limitar tamaño, validar entorno/cuenta y no procesar payload de negocio antes de autenticar. El diseño exige credenciales tenant cifradas y rotables en `gateway_credentials`; el registro estático de arranque descrito arriba es transitorio. Ninguna credencial se devuelve al browser ni aparece en logs.
 
 La arquitectura exige TLS/mTLS con identidad de servicio verificable y autorización por método/alcance. En producción, el certificado cliente NATS se mapea al usuario configurado mediante su SAN DNS y los permisos NATS de ese usuario; no se usan contraseñas NATS compartidas. `PAYVIA_REQUIRE_MTLS=true` fuerza el fallo cerrado si faltan CA, certificado o clave. En desarrollo se conservan usuario y contraseña NATS. HMAC firmado y key ID autentican los sobres del flujo asíncrono. La verificación completa de identidad/grants por comando gRPC aún no está implementada. La recuperación tras desconexión no duplica operaciones. Las solicitudes síncronas gRPC pueden ejecutar persistencia del dominio; Outbox/JetStream se reserva para hechos durables, flujos diferidos y replay. Los eventos contienen referencias opacas, nunca secretos.
 
@@ -127,7 +141,7 @@ Cada frontera HTTP/gRPC/SQL/Redis/NATS/proveedor emite eventos de inicio, depend
 
 ## Estado
 
-**Estado real del slice actual:** runtime HTTP Wompi, verificación checksum de callback, evento interno HMAC/JetStream, lookup de transacción con llave privada y worker durable de reconciliación. Plataforma valida el evento firmado, persiste inbox/delivery y aplica estados o abre/reconcilia casos. **No está implementada la operación saliente que crea un cobro**, el vault `gateway_credentials`, los grants por comando ni la validación con Sandbox oficial. Por eso el backend no se declara listo para cobros productivos.
+**Estado real del checkout:** runtime HTTP Wompi, verificación checksum de callback, evento interno HMAC/JetStream, lookup de transacción con llave privada, worker durable de reconciliación y carga de cuentas Wompi estáticas desde Secrets Manager/variable de entorno. Plataforma valida el evento firmado, persiste inbox/delivery y aplica estados o abre/reconcilia casos. **No están implementados** el panel/BFF de credenciales tenant, el almacén cifrado `gateway_credentials`, la operación saliente que crea un cobro, los grants completos por comando ni la validación con Sandbox oficial. La configuración actual de arranque no satisface esos requisitos; por eso el backend no se declara listo para cobros productivos.
 
 ## Roadmap y reglas
 

@@ -1,0 +1,403 @@
+{
+  "title": "pay-core PostgreSQL Infrastructure",
+  "uid": "pay-core-postgres-infrastructure",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "description": "PostgreSQL host, database, process, and available application metrics. Application HTTP series are supplied by their owning services.",
+  "tags": ["pay-core", "postgres", "infrastructure"],
+  "timezone": "browser",
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "DS_LOKI",
+        "type": "datasource",
+        "query": "loki",
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "host",
+        "label": "Host",
+        "type": "query",
+        "datasource": "${DS_PROMETHEUS}",
+        "query": "label_values(node_uname_info{app=\"postgres\"}, host)",
+        "definition": "label_values(node_uname_info{app=\"postgres\"}, host)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {}
+      },
+      {
+        "name": "environment",
+        "label": "Environment",
+        "type": "query",
+        "datasource": "${DS_PROMETHEUS}",
+        "query": "label_values(node_uname_info{app=\"postgres\"}, environment)",
+        "definition": "label_values(node_uname_info{app=\"postgres\"}, environment)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {}
+      },
+      {
+        "name": "app",
+        "label": "Application",
+        "type": "query",
+        "datasource": "${DS_PROMETHEUS}",
+        "query": "label_values(http_requests_total, app)",
+        "definition": "label_values(http_requests_total, app)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {}
+      },
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "query",
+        "datasource": "${DS_PROMETHEUS}",
+        "query": "label_values(http_requests_total{app=~\"$app\"}, service)",
+        "definition": "label_values(http_requests_total{app=~\"$app\"}, service)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {}
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU usage",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {
+          "expr": "100 - avg by(host) (rate(node_cpu_seconds_total{app=\"postgres\",service=\"node-exporter\",mode=\"idle\",host=~\"$host\",environment=~\"$environment\"}[5m])) * 100",
+          "legendFormat": "{{host}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 0}
+    },
+    {
+      "id": 2,
+      "title": "Memory usage",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {
+          "expr": "(1 - node_memory_MemAvailable_bytes{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\"} / node_memory_MemTotal_bytes{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\"}) * 100",
+          "legendFormat": "{{host}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 0}
+    },
+    {
+      "id": 3,
+      "title": "PostgreSQL availability",
+      "type": "stat",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {
+          "expr": "pay-core_postgres_up{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}",
+          "legendFormat": "{{host}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1}},
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 0}
+    },
+    {
+      "id": 4,
+      "title": "Metrics collection",
+      "type": "stat",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {
+          "expr": "pay-core_postgres_metrics_collection_success{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}",
+          "legendFormat": "{{host}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1}},
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 0}
+    },
+    {
+      "id": 5,
+      "title": "Load average",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "node_load1{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} 1m"},
+        {"expr": "node_load5{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} 5m"},
+        {"expr": "node_load15{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} 15m"}
+      ],
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 8}
+    },
+    {
+      "id": 6,
+      "title": "Disk usage by mountpoint",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {
+          "expr": "100 * (1 - node_filesystem_avail_bytes{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\",fstype!~\"tmpfs|overlay|squashfs\"} / node_filesystem_size_bytes{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\",fstype!~\"tmpfs|overlay|squashfs\"})",
+          "legendFormat": "{{host}} {{mountpoint}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 8}
+    },
+    {
+      "id": 7,
+      "title": "Disk I/O",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(node_disk_read_bytes_total{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\",device!~\"loop.*|ram.*\"}[5m])", "legendFormat": "{{host}} read {{device}}"},
+        {"expr": "rate(node_disk_written_bytes_total{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\",device!~\"loop.*|ram.*\"}[5m])", "legendFormat": "{{host}} write {{device}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "Bps"}},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 8}
+    },
+    {
+      "id": 8,
+      "title": "Network RX / TX",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(node_network_receive_bytes_total{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\",device!~\"lo|veth.*|br.*|docker.*\"}[5m])", "legendFormat": "{{host}} RX {{device}}"},
+        {"expr": "rate(node_network_transmit_bytes_total{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\",device!~\"lo|veth.*|br.*|docker.*\"}[5m])", "legendFormat": "{{host}} TX {{device}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "Bps"}},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 16}
+    },
+    {
+      "id": 9,
+      "title": "PostgreSQL connection usage",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {
+          "expr": "100 * pay-core_postgres_connections{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"} / pay-core_postgres_max_connections{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}",
+          "legendFormat": "{{host}} total %"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 16}
+    },
+    {
+      "id": 10,
+      "title": "PostgreSQL transaction rate",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(pay-core_postgres_transactions_committed_total{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} committed/s"},
+        {"expr": "rate(pay-core_postgres_transactions_rolled_back_total{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} rolled back/s"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "ops"}},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 16}
+    },
+    {
+      "id": 11,
+      "title": "Buffer cache hit ratio",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {
+          "expr": "100 * rate(pay-core_postgres_blocks_hit_total{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}[5m]) / clamp_min(rate(pay-core_postgres_blocks_hit_total{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}[5m]) + rate(pay-core_postgres_blocks_read_total{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}[5m]), 0.000001)",
+          "legendFormat": "{{host}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 24}
+    },
+    {
+      "id": 12,
+      "title": "Deadlocks and locks",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(pay-core_postgres_deadlocks_total{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} deadlocks/s"},
+        {"expr": "pay-core_postgres_locks{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} current locks"}
+      ],
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 24}
+    },
+    {
+      "id": 13,
+      "title": "Temporary writes",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "rate(pay-core_postgres_temp_bytes_total{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}[5m])", "legendFormat": "{{host}} temporary bytes/s"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "Bps"}},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 24}
+    },
+    {
+      "id": 14,
+      "title": "HTTP latency p50 / p95 / p99",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "histogram_quantile(0.50, sum by (le,app,service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\"}[5m])))", "legendFormat": "{{app}}/{{service}} p50"},
+        {"expr": "histogram_quantile(0.95, sum by (le,app,service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\"}[5m])))", "legendFormat": "{{app}}/{{service}} p95"},
+        {"expr": "histogram_quantile(0.99, sum by (le,app,service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\"}[5m])))", "legendFormat": "{{app}}/{{service}} p99"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 32}
+    },
+    {
+      "id": 15,
+      "title": "HTTP request rate",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "sum by(app,service) (rate(http_requests_total{app=~\"$app\",service=~\"$service\"}[5m]))", "legendFormat": "{{app}}/{{service}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "gridPos": {"h": 8, "w": 6, "x": 12, "y": 32}
+    },
+    {
+      "id": 16,
+      "title": "HTTP 5xx error rate",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "100 * sum(rate(http_requests_total{app=~\"$app\",service=~\"$service\",code=~\"5..\"}[5m])) / sum(rate(http_requests_total{app=~\"$app\",service=~\"$service\"}[5m])) or vector(0)", "legendFormat": "{{app}}/{{service}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}},
+      "gridPos": {"h": 8, "w": 6, "x": 18, "y": 32}
+    },
+    {
+      "id": 17,
+      "title": "Application process CPU",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "sum by(app,service) (rate(process_cpu_seconds_total{app=~\"$app\",service=~\"$service\"}[5m])) * 100", "legendFormat": "{{app}}/{{service}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 40}
+    },
+    {
+      "id": 18,
+      "title": "Application process resident memory",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "process_resident_memory_bytes{app=~\"$app\",service=~\"$service\"}", "legendFormat": "{{app}}/{{service}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes"}},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 40}
+    },
+    {
+      "id": 23,
+      "title": "Memory available, cached, and buffered",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "node_memory_MemAvailable_bytes{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} available"},
+        {"expr": "node_memory_Cached_bytes{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} cached"},
+        {"expr": "node_memory_Buffers_bytes{app=\"postgres\",service=\"node-exporter\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} buffers"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes"}},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 64}
+    },
+    {
+      "id": 24,
+      "title": "HTTP request duration bucket rates",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "sum by(app,service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\",le=\"0.1\"}[5m]))", "legendFormat": "{{app}}/{{service}} <= 0.1s"},
+        {"expr": "sum by(app,service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\",le=\"0.5\"}[5m]))", "legendFormat": "{{app}}/{{service}} <= 0.5s"},
+        {"expr": "sum by(app,service) (rate(http_request_duration_seconds_bucket{app=~\"$app\",service=~\"$service\",le=\"1\"}[5m]))", "legendFormat": "{{app}}/{{service}} <= 1s"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 72}
+    },
+    {
+      "id": 25,
+      "title": "PostgreSQL active connections",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "pay-core_postgres_active_connections{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}}"}
+      ],
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 80}
+    },
+    {
+      "id": 26,
+      "title": "Oldest open transaction",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "pay-core_postgres_oldest_transaction_seconds{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 80}
+    },
+    {
+      "id": 19,
+      "title": "Top processes by CPU",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "topk(10, sum by(groupname,host) (rate(namedprocess_namegroup_cpu_seconds_total{app=\"postgres\",service=\"process-exporter\",host=~\"$host\",environment=~\"$environment\"}[5m])) * 100)", "legendFormat": "{{host}} {{groupname}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent"}},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 48}
+    },
+    {
+      "id": 20,
+      "title": "Top processes by resident memory",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "topk(10, sum by(groupname,host) (namedprocess_namegroup_memory_bytes{app=\"postgres\",service=\"process-exporter\",memtype=\"resident\",host=~\"$host\",environment=~\"$environment\"}))", "legendFormat": "{{host}} {{groupname}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes"}},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 48}
+    },
+    {
+      "id": 21,
+      "title": "Backup and restore verification",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "time() - pay-core_postgres_last_backup_success_timestamp_seconds{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} seconds since backup"},
+        {"expr": "time() - pay-core_postgres_last_restore_test_success_timestamp_seconds{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"}", "legendFormat": "{{host}} seconds since restore test"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 56}
+    },
+    {
+      "id": 22,
+      "title": "TLS certificate expiry",
+      "type": "timeseries",
+      "datasource": "${DS_PROMETHEUS}",
+      "targets": [
+        {"expr": "pay-core_postgres_tls_earliest_expiry_timestamp_seconds{app=\"postgres\",service=\"postgres\",host=~\"$host\",environment=~\"$environment\"} - time()", "legendFormat": "{{host}} seconds remaining"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 56}
+    }
+  ]
+}

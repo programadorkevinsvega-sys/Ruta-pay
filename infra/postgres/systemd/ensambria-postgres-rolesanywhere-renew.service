@@ -1,0 +1,26 @@
+[Unit]
+Description=Renew the PostgreSQL VM IAM Roles Anywhere certificate
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=AWS_PROFILE=pay-core-postgres
+ExecStart=/usr/local/sbin/renew-postgres-rolesanywhere-cert
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/etc/pay-core/credentials/postgres-vm /run/lock
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,8 +1,10 @@
-# Estado verificado de Ruta-pay
+# Estado de implementación de Ruta-pay
 
-**Corte:** 2026-11-03  |  **Rama:** main  |  **HEAD:** 1efe6e0be4099587bf4f6b510dadede320daea86
+**Snapshot histórico de `main`:** 2026-11-03  |  **HEAD:** 1efe6e0be4099587bf4f6b510dadede320daea86
 
-Este documento consolida el estado por componente a partir de las PR fusionadas y las ejecuciones CI consultadas. No reemplaza los roadmaps ni las actas de aceptación.
+**Checkout inspeccionado:** 2026-12-03  |  **Rama:** `infra/reuse-shared-step-ca`  |  **HEAD:** `4bc4a2a`
+
+Este documento separa el snapshot histórico de `main` del código del checkout actual, que no debe confundirse con cambios fusionados ni con CI ejecutada en este corte. No reemplaza los roadmaps ni las actas de aceptación. En esta revisión documental no se ejecutaron suites.
 
 ## Numeración de fases
 
@@ -12,13 +14,27 @@ Una PR fusionada o CI verde demuestra integración/verificación del SHA corresp
 
 ## Estado por componente
 
+La tabla siguiente conserva el corte histórico de `main` del 2026-11-03; no describe el checkout actual.
+
 | Componente | Estado en main | Límite de la afirmación |
 |---|---|---|
 | Backend de plataforma | Implementaciones de Fases 0–3 integradas. Fases 2–3 cuentan con ampliación de aceptación/CI. Fases 0–1 conservan huecos explícitos de auditoría. | No significa DoD total de Fases 0–1 ni backend terminado. |
-| Backend de pasarelas | No hay fase propia completa certificada como cerrada. PR #7 añadió un cliente gRPC tipado de entitlements. | No cierra vault de credenciales, adapters, webhooks ni enforcement mTLS/grants. |
+| Backend de pasarelas | No hay fase propia completa certificada como cerrada. PR #7 añadió un cliente gRPC tipado de entitlements. | No cierra el almacén cifrado de credenciales, adapters, webhooks ni enforcement mTLS/grants. |
 | Frontend de comercios | Slice realtime/onboarding de la integración vertical de plataforma probado contra BFF real. | No cierra todas las fases propias; las tareas de fundación/aceptación conservan pendientes. |
 | Frontend de administración | Slice realtime y operaciones de tenant probadas contra BFF real. | No cierra todas las fases propias; las tareas de fundación/aceptación conservan pendientes. |
 | Producto completo | En desarrollo; las fases globales del roadmap raíz no están certificadas como completas. | No se marcan completas por sumar fases locales de plataforma. |
+
+## Código en el checkout inspeccionado
+
+El checkout estaba limpio al iniciar la inspección y contiene ocho commits sobre la referencia local `origin/main`; la comparación de rama abarca 239 archivos, principalmente infraestructura/despliegue, gestión de secretos de runtime y conexión PostgreSQL primaria/réplica. Esta actualización documental deja cambios locales sin commit. La presencia de código o pruebas no equivale a que las suites se hayan ejecutado en este HEAD.
+
+| Componente | Evidencia actual en código | Límite del avance |
+|---|---|---|
+| Backend de plataforma | REST/BFF para crear y consultar Payment Intents; persistencia, intentos, transacciones, transiciones de estado, callbacks verificados y reconciliación; consumer durable para uso facturable. | Fase 4 sigue parcial: no equivale a cobro saliente completo, suscripciones terminadas ni validación de Sandbox. La aceptación formal debe seguir las condiciones del acta de fase. |
+| Backend de pasarelas | Verificación de callbacks Wompi, publicación de eventos firmados y consulta/reconciliación de transacciones. El checkout también carga un registro estático de cuentas Wompi desde Secrets Manager o una variable JSON. | Ese registro incluye secretos asociados a tenants y es un bootstrap transitorio; no existe todavía el flujo `gateway_credentials` por tenant ni el adapter de cobro saliente. No hay una fase propia certificada como cerrada. |
+| Frontend de comercios | Registro/inicio de sesión, alta y consulta de comercio, membresías y realtime recuperable. | No hay UI funcional de pagos ni formulario de credenciales de pasarela. |
+| Frontend de administración | Inicio de sesión de operadores, búsqueda y cambio de estado de tenants, con realtime. | Catálogo, facturación y administración de proveedores permanecen pendientes. |
+| Producto completo | Hay slices ejecutables en varios componentes. | El roadmap global conserva sus fases 0–10 pendientes; ningún slice local las cierra automáticamente. |
 
 ## Fases del backend de plataforma
 
@@ -46,11 +62,11 @@ Todas las PR listadas están cerradas con merged=true; cada run indicado termin�
 
 PR #6 hace obligatoria la matriz de escenarios por caso de uso en todas las fases/subfases. PR #8 establece el máximo absoluto de 400 líneas físicas por archivo Rust, con 200 como objetivo preferido cuando la cohesión permita dividir el código naturalmente.
 
-## Bloqueos y siguiente puerta
+## Próximas brechas verificadas en código/documentación
 
-1. Cerrar trazabilidad amenaza→control→caso→test→CI, consistencia semántica y reproducibilidad en la auditoría de Fase 0.
-2. Completar matriz de configuración/readiness y escenarios repetibles de Fase 1.
-3. Solo después de cerrar y evidenciar esas brechas, reevaluar el inicio de Fase 4 de plataforma.
-4. Mantener separados los roadmaps de pasarelas y frontends; sus slices integrados no cierran fases locales.
+1. Reemplazar el registro estático de credenciales tenant cargado al iniciar pasarelas por `gateway_credentials`, sin retirar antes la configuración de la que dependen callbacks y reconciliación.
+2. Completar cobros salientes y validar las integraciones externas aplicables con Sandbox y credenciales autorizadas.
+3. Implementar los flujos de pagos y configuración de pasarela en el frontend tenant detrás del BFF; mantener cualquier cambio de estado enlazado a su aceptación backend real.
+4. Reconciliar roadmaps, actas y evidencia de aceptación con el HEAD exacto antes de declarar cerrada una fase.
 
 Cada PR que cambie funcionalidades o aceptación debe actualizar en la misma entrega roadmap, acta, auditoría y este resumen.

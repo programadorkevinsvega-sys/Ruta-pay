@@ -95,7 +95,7 @@ Sentry es un destino externo y no forma parte de este Compose local. Configura l
 
 ## Requisitos de producción
 
-Los Compose raíz son exclusivamente para desarrollo. La topología productiva se mantiene aparte bajo `infra/production/`; cada archivo Compose se ejecuta únicamente en la VM que posee sus servicios. Ningún contenedor de aplicación ni frontend se agrega a esos archivos.
+Los Compose raíz son exclusivamente para desarrollo. La infraestructura de staging y producción (PostgreSQL primario/réplica, Redis, NATS y observabilidad) la despliega y opera pay-core fuera de este repositorio; este repositorio solo documenta el contrato de conexión en [`CONNECT-SERVICE.md`](CONNECT-SERVICE.md). Ningún contenedor de aplicación ni frontend se agrega a esos archivos.
 
 | Componente | VM / IP privada | Puertos privados previstos |
 |---|---|---|
@@ -203,7 +203,7 @@ Las pruebas criptográficas de aceptación se deben ejecutar en staging con las 
 
 PostgreSQL fija `ssl_min_protocol_version=TLSv1.2` y `ssl_max_protocol_version=TLSv1.3`; Redis permite únicamente `TLSv1.2 TLSv1.3`; NATS fija `min_version: "1.2"` y su runtime Go negocia la versión más alta compatible, TLS 1.3. Los clientes Rust usan Rustls/OpenSSL con TLS 1.3 preferido y TLS 1.2 como único fallback permitido por esta política. No se habilita modo TLS inseguro ni se omite validación de CA, vigencia o nombre/IP SAN. URLs PostgreSQL usan `sslmode=verify-full`, Redis usa `rediss://`, y los clientes NATS reciben CA y certificado/clave de cliente. La feature Redis habilitada excluye expresamente `tls-rustls-insecure`.
 
-Usa una CA privada con emisión separada para servidor y clientes, EKU/SAN correctos, claves privadas restringidas al proceso, inventario de expiración y renovación anticipada. Los roles compartidos de Vault prohíben IP SAN: Vault solo ofrece un permiso general `allow_ip_sans` en cada rol, no una lista exacta de IP autorizadas. Para staging, Tailscale MagicDNS proporciona los nombres exactos documentados en [Vault staging](./staging/vault/README.md#service-pki-and-secret-lifecycle); las aplicaciones deben conectar por esos FQDN para validar el SAN de servidor y no depender de IPs estáticas en sus URLs. Las reglas de red usan el tailnet y su ACL, no una allowlist de IP cliente; en PostgreSQL el HBA permite el rango IPv4 estándar de Tailscale `100.64.0.0/10`, mientras el certificado cliente/CN determina el rol. PostgreSQL y Redis también tienen alias locales de Compose que deben aparecer como SAN DNS exactos para sus exporters. Emite certificados cliente separados para cada workload/rol y permisos mínimos; configura CN/mapping de PostgreSQL si se usa `clientcert=verify-full`. Las rutas de TLS de los servidores se montan como directorios de solo lectura para que la rotación atómica de archivos sea visible dentro del contenedor. Renueva con un periodo de solapamiento: instala el nuevo certificado y cadena, valida la cadena/SAN y la clave antes de aplicarlo, conserva la CA anterior durante la transición, y retírala solo después de comprobar que ya no hay consumidores con certificados anteriores.
+Reutiliza la CA step-ca compartida y ya operativa; no instales una segunda CA ni crees AWS Private CA. Cada identidad de Ruta-pay debe tener su propio CSR, clave privada local y certificado, emitido por el flujo de step-ca existente. No reutilices claves, certificados cliente ni credenciales de otros sistemas. Los roles compartidos de Vault prohíben IP SAN; para staging, las aplicaciones deben conectar por los FQDN de Tailscale documentados en [Vault staging](./staging/vault/README.md#service-pki-and-secret-lifecycle), y validar el DNS SAN del servidor. PostgreSQL y Redis también requieren sus alias DNS locales de Compose para los exporters. Emite certificados cliente separados por workload/rol con EKU y permisos mínimos; configura CN/mapping de PostgreSQL si se usa `clientcert=verify-full`. Las rutas TLS de servidor se montan como directorios de solo lectura para que la rotación atómica de archivos sea visible dentro del contenedor. Renueva con un periodo de solapamiento: instala el certificado y cadena nuevos, valida cadena/SAN y clave antes de aplicarlos, conserva la CA anterior durante la transición y retírala solo al confirmar que ningún consumidor usa certificados anteriores.
 
 - PostgreSQL lee certificado, clave y CA al iniciar y al recargar configuración; `pg_ctl reload`/SIGHUP actualiza nuevas conexiones sin cerrar las existentes.
 - Redis expone `tls-cert-file` y `tls-key-file` como parámetros `MODIFIABLE_CONFIG` con callback `applyTlsCfg` en el código oficial Redis 8.0; la imagen staging está fijada a `redis:8.10.2-alpine`. En staging se verificó la recarga `CONFIG SET` autenticada con el usuario técnico `payvia_tls_rotator`, limitado a `PING` y `CONFIG SET`; el hook pasó una comprobación TLS nueva y el contenedor conservó su `StartedAt`. El hook solo lo ejecuta Vault Agent tras validar e instalar el certificado; nunca usar un usuario de aplicación para cambiar estas rutas.
@@ -232,7 +232,14 @@ La configuración de producción de observabilidad reutiliza las configuraciones
 
 Los frontends se compilan y despliegan separadamente. Sus `.env.example` actuales configuran únicamente proxy de desarrollo; en producción el navegador usa el dominio HTTPS y Nginx enruta a los backends en `.70`. No se incluyen credenciales ni endpoints privados de datos en bundles frontend.
 
-La configuración del Vault compartido y sus procedimientos de operación están en [infra/production/vault/README.md](./production/vault/README.md).
+Ruta-pay consume la CA step-ca compartida y el patrón existente de IAM Roles Anywhere para VMs
+externas a AWS. La CA y su operación se mantienen fuera de este repositorio. Ruta-pay crea y
+mantiene sus propios roles/perfiles IAM, permisos, referencias de Secrets Manager/Parameter Store
+y certificados por servicio. Para EC2, los certificados mTLS siguen siendo propios de cada workload;
+la identidad AWS usa el mecanismo asignado a esa instancia y cuenta, sin access keys permanentes.
+La emisión y renovación de certificados de PostgreSQL, Redis, NATS y los backends siguen el flujo
+operativo existente de step-ca y se verifican en el entorno propietario antes de habilitar cada
+integración.
 
 ## Límites actuales
 

@@ -1,0 +1,138 @@
+loki.relabel "redis_journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal_priority_keyword"]
+		target_label  = "level"
+		regex         = "^$"
+		replacement   = "info"
+	}
+
+	rule {
+		source_labels = ["__journal_priority_keyword"]
+		target_label  = "level"
+		regex         = "^(emerg|alert|crit|error|warning|notice|info|debug)$"
+	}
+}
+
+loki.process "redis_redact" {
+	forward_to = [loki.write.redis.receiver]
+
+	stage.replace {
+		expression = "(?i)(?:password|passwd|secret|token|authorization|access[_-]?key|access[_-]?key[_-]?id|secret[_-]?key|aws[_-]?secret[_-]?access[_-]?key|x-api-key|api[_-]?key|client[_-]?secret|refresh[_-]?token|access[_-]?token)[\\\"']?\\s*[:=]\\s*[\\\"']?([^,;\\r\\n\\\"']+)"
+		replace    = "[REDACTED]"
+	}
+
+	stage.replace {
+		expression = "(?i)(rediss?://[^/\\s:@]+:[^@\\s]+@[^/\\s]+)"
+		replace    = "[REDACTED_URI]"
+	}
+
+	stage.replace {
+		expression = "(?i)([?&](?:X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|signature|sig|access_token|token)=[^&\\s]+)"
+		replace    = "[REDACTED_QUERY_PARAMETER]"
+	}
+
+	stage.replace {
+		expression = "(?i)(Bearer\\s+[A-Za-z0-9._~+/-]+=*)"
+		replace    = "Bearer [REDACTED]"
+	}
+}
+
+loki.write "redis" {
+	max_streams = 64
+
+	endpoint {
+		url                 = sys.env("LOKI_PUSH_URL")
+		max_backoff_retries = 0
+		min_backoff_period  = "500ms"
+		max_backoff_period  = "5m"
+		remote_timeout      = "10s"
+		retry_on_http_429   = true
+
+		tls_config {
+			ca_file     = sys.env("LOKI_TLS_CA_FILE")
+			cert_file   = "/etc/pay-core/credentials/redis/loki-client/client.crt"
+			key_file    = "/etc/pay-core/credentials/redis/loki-client/client.key"
+			min_version = "TLS12"
+		}
+	}
+}
+
+loki.source.journal "redis_native" {
+	matches       = "_SYSTEMD_UNIT=redis-native.service"
+	max_age       = "12h"
+	relabel_rules = loki.relabel.redis_journal.rules
+	forward_to    = [loki.process.redis_redact.receiver]
+	labels        = {
+		service     = "redis",
+		environment = sys.env("REDIS_ENVIRONMENT"),
+		host        = sys.env("REDIS_HOST_LABEL"),
+		component   = "cache",
+	}
+}
+
+loki.source.journal "acl_refresh_service" {
+	matches       = "_SYSTEMD_UNIT=pay-core-redis-acl-refresh.service"
+	max_age       = "12h"
+	relabel_rules = loki.relabel.redis_journal.rules
+	forward_to    = [loki.process.redis_redact.receiver]
+	labels        = {
+		service     = "redis",
+		environment = sys.env("REDIS_ENVIRONMENT"),
+		host        = sys.env("REDIS_HOST_LABEL"),
+		component   = "acl-refresh",
+	}
+}
+
+loki.source.journal "acl_refresh_timer" {
+	matches       = "UNIT=pay-core-redis-acl-refresh.timer"
+	max_age       = "12h"
+	relabel_rules = loki.relabel.redis_journal.rules
+	forward_to    = [loki.process.redis_redact.receiver]
+	labels        = {
+		service     = "redis",
+		environment = sys.env("REDIS_ENVIRONMENT"),
+		host        = sys.env("REDIS_HOST_LABEL"),
+		component   = "acl-refresh-timer",
+	}
+}
+
+loki.source.journal "certificate_renewal_service" {
+	matches       = "_SYSTEMD_UNIT=pay-core-redis-cert-renew.service"
+	max_age       = "12h"
+	relabel_rules = loki.relabel.redis_journal.rules
+	forward_to    = [loki.process.redis_redact.receiver]
+	labels        = {
+		service     = "redis",
+		environment = sys.env("REDIS_ENVIRONMENT"),
+		host        = sys.env("REDIS_HOST_LABEL"),
+		component   = "certificate-renewal",
+	}
+}
+
+loki.source.journal "certificate_renewal_timer" {
+	matches       = "UNIT=pay-core-redis-cert-renew.timer"
+	max_age       = "12h"
+	relabel_rules = loki.relabel.redis_journal.rules
+	forward_to    = [loki.process.redis_redact.receiver]
+	labels        = {
+		service     = "redis",
+		environment = sys.env("REDIS_ENVIRONMENT"),
+		host        = sys.env("REDIS_HOST_LABEL"),
+		component   = "certificate-renewal-timer",
+	}
+}
+
+loki.source.journal "redaction_test" {
+	matches       = "_SYSTEMD_UNIT=pay-core-redis-loki-redaction-test.service"
+	max_age       = "1m"
+	relabel_rules = loki.relabel.redis_journal.rules
+	forward_to    = [loki.process.redis_redact.receiver]
+	labels        = {
+		service     = "redis",
+		environment = sys.env("REDIS_ENVIRONMENT"),
+		host        = sys.env("REDIS_HOST_LABEL"),
+		component   = "redaction-test",
+	}
+}
