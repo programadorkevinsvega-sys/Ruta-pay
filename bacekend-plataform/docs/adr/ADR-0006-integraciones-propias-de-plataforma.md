@@ -2,9 +2,11 @@
 
 > **Enmienda de alcance:** la responsabilidad de emisión fiscal electrónica descrita originalmente aquí se separa del backend de plataforma por [ADR-0012](ADR-0012-separacion-billing-interno-integracion-fiscal.md). Esta ADR conserva las decisiones de billing interno, recaudo y notificaciones; no asigna la emisión DIAN a un módulo de este backend.
 
-- Estado: aceptada como decisión arquitectónica
+- Estado: aceptada como decisión arquitectónica; implementación pendiente
 - Contexto: Fase 0 — Auditoría, decisiones y workspace
 - Alcance: únicamente `bacekend-plataform`
+
+> **Estado del checkout (2026-12-25, `b54c646`):** esta ADR registra el diseño objetivo. No existen en este checkout los módulos/adapters `platform_billing_wompi`, `invoice_factus` (separado por ADR-0012), `notification_resend` ni `webhook_delivery`; `platform_billing` es la única parte materializada y su consumidor de pagos/reconciliación no está registrado en el runtime. La conexión con el proveedor tampoco está validada en sandbox.
 
 ## Contexto
 

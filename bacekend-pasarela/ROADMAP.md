@@ -6,7 +6,7 @@
 
 > Este roadmap cubre adapters y protocolos de Wompi, Bold y proveedores que se incorporen en módulos independientes. Tenant, plan, precios, límites, suscripción, billing de Payvia y autorización pertenecen al [backend de plataforma](../bacekend-plataform/README.md).
 >
-> Estado al 2026-11-03: este backend tiene un cliente gRPC tipado de entitlements incorporado por la integración de plataforma PR #7, pero no tiene una fase propia completa certificada como cerrada. El avance de ese cliente no cierra el almacén cifrado de credenciales, adapters reales, webhooks ni enforcement mTLS/grants de las fases propias.
+> Estado al 2026-12-25 (`b54c646`): este backend tiene un cliente gRPC tipado de entitlements incorporado por la integración de plataforma PR #7, pero no tiene una fase propia completa certificada como cerrada. El avance de ese cliente no cierra el almacén cifrado de credenciales, adapters reales, webhooks ni enforcement mTLS/grants de las fases propias; el cliente no tiene uso runtime completo observado.
 
 ## Autoridad y contrato con plataforma
 
@@ -65,7 +65,7 @@ Toda aceptación de error prueba diagnóstico específico y respuesta final con 
 
 **Pruebas obligatorias de esta fase:** para cada caso de uso, automatizar caminos positivos/negativos, entradas inválidas y límites, duplicados/concurrencia, permisos/aislamiento, estados, fallos, integridad y redacción aplicables; registrar requisito→test→CI. No se aplaza a Fase 8.
 
-**Estado observado en el checkout 2026-12-03:** existe un registro estático de cuentas Wompi cargado al iniciar desde `GATEWAY_WOMPI_ACCOUNTS_JSON`; incluye `tenant_id`, `event_secret` y `private_key` y se usa en callbacks/reconciliación. Es una solución transitoria, no satisface esta fase ni justifica guardar credenciales tenant en AWS Secrets Manager. El objetivo sigue siendo recibirlas por BFF→plataforma→gRPC/mTLS y persistir ciphertext en `gateway_credentials`; Secrets Manager/KMS protege la clave maestra, no los registros tenant. Mantener el bootstrap fuera de AWS y Git hasta que el reemplazo esté implementado y aceptado para no romper callbacks/reconciliación.
+**Estado observado en el checkout 2026-12-25 (`b54c646`):** existe un registro estático de cuentas Wompi cargado al iniciar desde `GATEWAY_WOMPI_ACCOUNTS_JSON`; incluye `tenant_id`, `event_secret` y `private_key` y se usa en callbacks/reconciliación. Es una solución transitoria, no satisface esta fase ni justifica guardar credenciales tenant en AWS Secrets Manager. El objetivo sigue siendo recibirlas por BFF→plataforma→gRPC/mTLS y persistir ciphertext en `gateway_credentials`; Secrets Manager/KMS protege la clave maestra, no los registros tenant. Mantener el bootstrap fuera de AWS y Git hasta que el reemplazo esté implementado y aceptado para no romper callbacks/reconciliación.
 
 - [ ] Crear `gateway_credentials` como módulo/crate dueño del schema/migraciones de credenciales tenant, scopeados por tenant, proveedor, cuenta y ambiente.
 - [ ] Definir contratos/tipos por proveedor y comandos internos gRPC para almacenar, rotar, revocar, validar y entregar en memoria credenciales al adapter autorizado.
@@ -170,4 +170,4 @@ Toda aceptación de error prueba diagnóstico específico y respuesta final con 
 
 ## Registro de avance
 
-No hay una fase propia de este backend declarada como completa en `main` a la fecha 2026-11-03. PR #7 añadió `GatewayEntitlementsClient` como slice de contrato tipado, pero las fases de credenciales, adapters, autorización mTLS/grants, webhooks, resiliencia y lanzamiento siguen sujetas a los criterios de este roadmap. Registrar commit, cambios, comandos realmente ejecutados, resultados, limitaciones y bloqueos; no iniciar una fase posterior mientras la fase actual conserve criterios pendientes. Ver [PROJECT_STATUS.md](../PROJECT_STATUS.md) para distinguir este avance transversal de los hitos de plataforma.
+No hay una fase propia de este backend declarada como completa en `main` a la fecha 2026-12-25 (`b54c646`). PR #7 añadió `GatewayEntitlementsClient` como slice de contrato tipado, pero el cliente no tiene uso runtime completo y las fases de credenciales, adapters, autorización mTLS/grants, webhooks, resiliencia y lanzamiento siguen sujetas a los criterios de este roadmap. Registrar commit, cambios, comandos realmente ejecutados, resultados, limitaciones y bloqueos; no iniciar una fase posterior mientras la fase actual conserve criterios pendientes. Ver [PROJECT_STATUS.md](../PROJECT_STATUS.md) para distinguir este avance transversal de los hitos de plataforma.

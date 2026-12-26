@@ -7,7 +7,7 @@
 Ruta en el repositorio: `frontends/frontend-pasarela/`.
 Aplicación web del comercio para operar pagos, links, credenciales e integraciones habilitadas.
 
-![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
+![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-blue?logo=postgresql)
 ![Redis](https://img.shields.io/badge/Redis-idempotencia-red?logo=redis)
 ![NATS](https://img.shields.io/badge/NATS-JetStream-green)

@@ -2,9 +2,9 @@
 
 **Snapshot histórico de `main`:** 2026-11-03  |  **HEAD:** 1efe6e0be4099587bf4f6b510dadede320daea86
 
-**Checkout inspeccionado:** 2026-12-03  |  **Rama:** `infra/reuse-shared-step-ca`  |  **HEAD:** `4bc4a2a`
+**Checkout inspeccionado:** 2026-12-25  |  **Rama:** `fix/staging-app-replica-postgres-read-only`  |  **HEAD:** `b54c646` (alineado con `origin/main`)
 
-Este documento separa el snapshot histórico de `main` del código del checkout actual, que no debe confundirse con cambios fusionados ni con CI ejecutada en este corte. No reemplaza los roadmaps ni las actas de aceptación. En esta revisión documental no se ejecutaron suites.
+Este documento separa el snapshot histórico de `main` del código del checkout actual, que no debe confundirse con cambios fusionados ni con CI ejecutada en este corte. No reemplaza los roadmaps ni las actas de aceptación. En esta revisión documental no se ejecutaron suites. El árbol contiene únicamente artefactos versionados de `bacekend-pasarela/target/` ausentes respecto de Git; no se modificaron.
 
 ## Numeración de fases
 
@@ -26,14 +26,14 @@ La tabla siguiente conserva el corte histórico de `main` del 2026-11-03; no des
 
 ## Código en el checkout inspeccionado
 
-El checkout estaba limpio al iniciar la inspección y contiene ocho commits sobre la referencia local `origin/main`; la comparación de rama abarca 239 archivos, principalmente infraestructura/despliegue, gestión de secretos de runtime y conexión PostgreSQL primaria/réplica. Esta actualización documental deja cambios locales sin commit. La presencia de código o pruebas no equivale a que las suites se hayan ejecutado en este HEAD.
+El checkout está alineado con `origin/main` (`git rev-list --left-right --count origin/main...HEAD` = `0 0`) y contiene los merges acumulados hasta PR #21 (`b54c646`), principalmente infraestructura/despliegue, secretos de runtime, observabilidad y la continuación parcial de Fase 4. Esta actualización documental deja cambios locales sin commit. La presencia de código o pruebas no equivale a que las suites se hayan ejecutado en este HEAD.
 
 | Componente | Evidencia actual en código | Límite del avance |
 |---|---|---|
-| Backend de plataforma | REST/BFF para crear y consultar Payment Intents; persistencia, intentos, transacciones, transiciones de estado, callbacks verificados y reconciliación; consumer durable para uso facturable. | Fase 4 sigue parcial: no equivale a cobro saliente completo, suscripciones terminadas ni validación de Sandbox. La aceptación formal debe seguir las condiciones del acta de fase. |
-| Backend de pasarelas | Verificación de callbacks Wompi, publicación de eventos firmados y consulta/reconciliación de transacciones. El checkout también carga un registro estático de cuentas Wompi desde Secrets Manager o una variable JSON. | Ese registro incluye secretos asociados a tenants y es un bootstrap transitorio; no existe todavía el flujo `gateway_credentials` por tenant ni el adapter de cobro saliente. No hay una fase propia certificada como cerrada. |
+| Backend de plataforma | REST/BFF para crear/consultar Payment Intents, attempts y transacciones; persistencia y transiciones; verificación checksum Wompi y aplicación de reconciliación en servicios; worker durable activo para uso facturable; outbox/relays y realtime. | Fase 4 sigue parcial: no equivale a cobro saliente completo, suscripciones terminadas ni validación Sandbox. `payment_lifecycle_consumer.rs` existe, pero no está declarado en `event_workers.rs` ni arrancado: el runtime no consume todavía eventos firmados de pagos/reconciliación de pasarela. Los módulos `platform_billing_wompi`, `invoice_factus`, `notification_resend` y `webhook_delivery` no existen en el checkout. |
+| Backend de pasarelas | Verificación de callbacks Wompi, publicación de eventos firmados, consulta autoritativa con llave privada y worker durable de reconciliación; carga estática de cuentas Wompi desde `GATEWAY_WOMPI_ACCOUNTS_JSON`. Existe además `GatewayEntitlementsClient` tipado sin uso runtime observado. | No existen crates `gateway_wompi`/`gateway_bold`/`gateway_credentials`; no hay almacén cifrado por tenant, operación saliente de cobro ni grants completos por comando. No hay una fase propia certificada como cerrada. |
 | Frontend de comercios | Registro/inicio de sesión, alta y consulta de comercio, membresías y realtime recuperable. | No hay UI funcional de pagos ni formulario de credenciales de pasarela. |
-| Frontend de administración | Inicio de sesión de operadores, búsqueda y cambio de estado de tenants, con realtime. | Catálogo, facturación y administración de proveedores permanecen pendientes. |
+| Frontend de administración | Inicio de sesión de operadores, búsqueda/listado y cambio de estado de tenants, con realtime y recuperación por cursor. | No tiene router; catálogo, facturación, proveedores, auditoría y demás administración permanecen pendientes. |
 | Producto completo | Hay slices ejecutables en varios componentes. | El roadmap global conserva sus fases 0–10 pendientes; ningún slice local las cierra automáticamente. |
 
 ## Fases del backend de plataforma
@@ -44,9 +44,10 @@ El checkout estaba limpio al iniciar la inspección y contiene ocho commits sobr
 | 1 | Runtime, BFF, gRPC y observabilidad fundacional | Implementación y pruebas ampliadas integradas. PR #4 y CI 41578015530 exitosos. Quedan pendientes matriz completa de configuración/readiness, DSN Sentry, APP_VERSION y pruebas repetibles Collector/shutdown. |
 | 2 | Identidad, sesiones, tenant registry, API Keys, aislamiento y realtime | Implementación PR #2 y ampliación PR #5 integradas. CI 41237702253 exitoso sobre HEAD de PR #5; incluye Rust, ambos frontends y Playwright E2E. |
 | 3 | Catálogo, precios, límites, cuotas y entitlements | Implementación integrada mediante PR #7; CI 41319415556 exitoso sobre su HEAD exacto. La aceptación formal sigue abierta hasta conciliar los criterios 1–7 en un único HEAD final, conforme al acta de aceptación. No incluye despliegue productivo ni enforcement mTLS/grants de pasarelas. |
-| 4–9 | Billing, pagos, autorización cross-backend, hardening y operación | Pendientes. No avanzar mientras existan criterios pendientes de fases anteriores. |
+| 4 | Billing y pagos | Parcial. Slice de Payment Intents/attempts/transactions, `platform_billing` (consumo, invoices, ledger, collection attempts, Outbox/Inbox) y callbacks/reconciliación Wompi con evidencia histórica en PR #12/CI #42752212426. En el checkout actual el consumidor de eventos de pagos no está registrado en el runtime, los adapters Wompi/Factus/Resend y `webhook_delivery` no existen y faltan suscripciones, cobro saliente y Sandbox. |
+| 5–9 | Autorización cross-backend, hardening, operación y fases posteriores | Pendientes. No avanzar mientras existan criterios pendientes de fases anteriores. |
 
-## PR y evidencia CI
+## PR y evidencia CI (histórico documentado hasta #8)
 
 Todas las PR listadas están cerradas con merged=true; cada run indicado terminó completed/success sobre el HEAD de la PR.
 
@@ -62,11 +63,14 @@ Todas las PR listadas están cerradas con merged=true; cada run indicado termin�
 
 PR #6 hace obligatoria la matriz de escenarios por caso de uso en todas las fases/subfases. PR #8 establece el máximo absoluto de 400 líneas físicas por archivo Rust, con 200 como objetivo preferido cuando la cohesión permita dividir el código naturalmente.
 
+El HEAD actual contiene además los merges #10–#21, incluidos PR #12 (persistencia/lifecycle de Fase 4), #16 (continuación parcial), #17/#18 (infraestructura y reconciliación de cadena) y #21. Esta revisión documental no verificó sus runs de CI ni los incorpora como aceptación; la tabla anterior conserva únicamente evidencia histórica comprobada.
+
 ## Próximas brechas verificadas en código/documentación
 
-1. Reemplazar el registro estático de credenciales tenant cargado al iniciar pasarelas por `gateway_credentials`, sin retirar antes la configuración de la que dependen callbacks y reconciliación.
-2. Completar cobros salientes y validar las integraciones externas aplicables con Sandbox y credenciales autorizadas.
-3. Implementar los flujos de pagos y configuración de pasarela en el frontend tenant detrás del BFF; mantener cualquier cambio de estado enlazado a su aceptación backend real.
-4. Reconciliar roadmaps, actas y evidencia de aceptación con el HEAD exacto antes de declarar cerrada una fase.
+1. Registrar en `event_workers.rs` y arrancar el consumidor de eventos de pago/reconciliación hoy huérfano en `payment_lifecycle_consumer.rs`, con pruebas a través del runtime real.
+2. Reemplazar el registro estático de credenciales tenant cargado al iniciar pasarelas por `gateway_credentials`, sin retirar antes la configuración de la que dependen callbacks y reconciliación.
+3. Implementar los módulos/adapters aún ausentes (`platform_billing_wompi`, integración fiscal externa, `notification_resend`, `webhook_delivery`, `gateway_wompi`/`gateway_bold` formales) y completar cobros salientes y validación Sandbox con credenciales autorizadas.
+4. Implementar los flujos de pagos y configuración de pasarela en el frontend tenant detrás del BFF; mantener cualquier cambio de estado enlazado a su aceptación backend real.
+5. Reconciliar roadmaps, actas y evidencia de aceptación con el HEAD exacto antes de declarar cerrada una fase; alinear la infraestructura local documentada con los archivos Compose realmente presentes.
 
 Cada PR que cambie funcionalidades o aceptación debe actualizar en la misma entrega roadmap, acta, auditoría y este resumen.

@@ -2,6 +2,8 @@
 
 Los siguientes límites son decisiones de dominio para organizar crates independientes del workspace raíz. No se crean crates sin comportamiento en Fase 0. Cada contexto será dueño de su API pública gRPC, schema/migraciones, Outbox y telemetría. Un módulo no consulta tablas de otro módulo.
 
+> **Estado del checkout (2026-12-25, `b54c646`):** la tabla describe el objetivo de bounded contexts. En este checkout solo están materializados parte de `identity_access`, `tenant_registry`, `catalog_pricing`, `entitlements_quotas`, `platform_billing` y `realtime`; los contextos `platform_billing_wompi`, `electronic_invoicing`/`invoice_factus`, `notifications`/`notification_resend`, `authorization`, `audit` y `webhook_delivery` no existen como crates/modules implementados. `gateway_credentials` sigue ausente en `bacekend-pasarela`.
+
 | Contexto | Ownership | No posee | Consumers/canales |
 |---|---|---|---|
 | `identity_access` | Usuarios, sesiones, membresías y permisos tenant/operador | Tenant lifecycle, planes, pago proveedor | BFF vía gRPC; eventos versionados cuando un cambio de permisos requiera fan-out durable/realtime. |

@@ -1,5 +1,7 @@
 # NATS nativo compartido con JetStream
 
+> **Estado del checkout (2026-12-25, `b54c646`):** el único stream versionado aquí es `streams/ensambria.json`; `streams/pay-core.json`, referenciado en esta guía y en `install-native.sh`, no existe en el checkout. Los comandos/procedimientos que dependen de ese archivo no son ejecutables sin aportarlo o ajustar la política.
+
 Esta unidad instala NATS Server como servicio `systemd`, sin Docker, clúster,
 rutas ni réplica. Es un broker compartido para varias aplicaciones y backends;
 cada workload se identifica con su propio certificado mTLS, usuario ACL, subject

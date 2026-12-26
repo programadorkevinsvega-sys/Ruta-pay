@@ -9,6 +9,8 @@
 
 **Estado:** decisiones pendientes; este documento no constituye aprobación comercial ni cierre de fase.
 
+> **Estado del checkout (2026-12-25, `b54c646`):** los alcances, registros y estados siguientes son decisiones pendientes de diseño/producto, no un inventario de capacidades implementadas. En este checkout no existen `platform_billing_wompi`, `electronic_invoicing`/`invoice_factus`, `notifications`/`notification_resend`, `webhook_delivery` ni `gateway_credentials`; `platform_billing` es parcial y el consumidor runtime de pagos/reconciliación no está registrado.
+
 ## 1. Propósito
 
 Este registro separa las decisiones que requieren aprobación del responsable de producto, comercial, financiero o legal de las decisiones de diseño que puede resolver el arquitecto de software dentro de las reglas ya aprobadas del repositorio.

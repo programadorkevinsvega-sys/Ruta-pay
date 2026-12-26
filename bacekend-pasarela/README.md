@@ -5,7 +5,7 @@
 **Orquestador de pagos multi-pasarela en Rust.**
 Backend de pasarelas: adapters técnicos independientes para Wompi, Bold y proveedores futuros.
 
-![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
+![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-blue?logo=postgresql)
 ![Redis](https://img.shields.io/badge/Redis-idempotencia-red?logo=redis)
 ![NATS](https://img.shields.io/badge/NATS-JetStream-green)
@@ -15,6 +15,8 @@ Backend de pasarelas: adapters técnicos independientes para Wompi, Bold y prove
 </div>
 
 ## Backend de Pasarelas Payvia
+
+> **Estado del checkout (2026-12-25, `b54c646`):** este backend es parcial. Existen el runtime HTTP de callbacks Wompi, la verificación de checksum, la consulta de transacción, el worker durable de reconciliación, `webhooks.rs` y el cliente de entitlements. No existen los crates completos `gateway_wompi`/`gateway_bold`/`gateway_credentials`, ni la creación saliente de cobros, ni los grants gRPC completos. Las cuentas Wompi se cargan desde configuración estática; el flujo de credenciales tenant y la validación Sandbox siguen pendientes.
 
 ## Propósito
 
@@ -141,7 +143,7 @@ Cada frontera HTTP/gRPC/SQL/Redis/NATS/proveedor emite eventos de inicio, depend
 
 ## Estado
 
-**Estado real del checkout:** runtime HTTP Wompi, verificación checksum de callback, evento interno HMAC/JetStream, lookup de transacción con llave privada, worker durable de reconciliación y carga de cuentas Wompi estáticas desde Secrets Manager/variable de entorno. Plataforma valida el evento firmado, persiste inbox/delivery y aplica estados o abre/reconcilia casos. **No están implementados** el panel/BFF de credenciales tenant, el almacén cifrado `gateway_credentials`, la operación saliente que crea un cobro, los grants completos por comando ni la validación con Sandbox oficial. La configuración actual de arranque no satisface esos requisitos; por eso el backend no se declara listo para cobros productivos.
+**Estado real del checkout:** runtime HTTP Wompi, verificación checksum de callback, evento interno HMAC/JetStream, lookup de transacción con llave privada, worker durable de reconciliación y carga de cuentas Wompi estáticas desde Secrets Manager/variable de entorno. El código de consumo/inbox de plataforma existe, pero **el consumidor de eventos de pagos/reconciliación no está registrado ni arrancado en el runtime de plataforma**, por lo que el recorrido desplegable aún no está conectado. **No están implementados** el panel/BFF de credenciales tenant, el almacén cifrado `gateway_credentials`, la operación saliente que crea un cobro, los grants completos por comando ni la validación con Sandbox oficial. La configuración actual de arranque no satisface esos requisitos; por eso el backend no se declara listo para cobros productivos.
 
 ## Roadmap y reglas
 

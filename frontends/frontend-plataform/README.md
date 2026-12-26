@@ -7,7 +7,7 @@
 Ruta en el repositorio: `frontends/frontend-plataform/`.
 Aplicación de administración de la plataforma SaaS Payvia.
 
-![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
+![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-blue?logo=postgresql)
 ![Redis](https://img.shields.io/badge/Redis-idempotencia-red?logo=redis)
 ![NATS](https://img.shields.io/badge/NATS-JetStream-green)
@@ -18,7 +18,7 @@ Aplicación de administración de la plataforma SaaS Payvia.
 
 ## Propósito
 
-`frontend-plataform` es la aplicación independiente React + TypeScript para operadores autorizados de Payvia. Permite administrar el ciclo de vida de tenants, catálogo y precios, límites/cuotas, suscripciones, facturación de la plataforma, políticas de autorización y auditoría.
+`frontend-plataform` es la aplicación independiente React + TypeScript para operadores autorizados de Payvia. Además de los objetivos descritos abajo, en el checkout actual implementa inicio/cierre de sesión de operador, búsqueda/listado de tenants, transición de estado y realtime con recuperación por cursor. Catálogo/precios, límites/cuotas, suscripciones/facturación, políticas de autorización y auditoría aún no están implementados en la UI.
 
 Esta interfaz no es el backend de plataforma: consume exclusivamente REST/OpenAPI y WebSocket autenticado del BFF de plataforma. Las decisiones, permisos, cambios de estado y datos persistentes pertenecen al backend.
 
@@ -79,7 +79,7 @@ Las operaciones de consola no acceden a pasarelas directamente. Plataforma auten
 
 React 19, TypeScript 7, Vite 8 y TanStack Query 5 con versiones fijadas en `package-lock.json`. Vitest cubre manejo seguro de diagnósticos. La UI actual es un flujo inicial de identidad y no completa las funciones administrativas ni el roadmap.
 
-En implementación. Tenant lifecycle, autorización visible por rol, auditoría UI, WebSocket realtime y recuperación REST por cursor siguen pendientes del contrato y runtime de backend.
+En implementación. El checkout actual integra sesión, búsqueda/listado y transición de estado de tenants más realtime con recuperación por cursor. Catálogo, precios, límites, suscripciones, facturación y auditoría siguen pendientes.
 
 ## Documentación relacionada
 

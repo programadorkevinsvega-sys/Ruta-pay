@@ -2,6 +2,8 @@
 
 **Estado al 2026-11-09:** implementación parcial en PR #12 (`feat/phase-4-payment-lifecycle-persistence`). Su HEAD `fb5696b44483f927aa53faab423580e4abd283cb` pasó todos los jobs de [CI #42752212426](https://github.com/programadorkevinsvega-sys/Ruta-pay/actions/runs/42752212426). Esto verifica la automatización del slice presente, no el cierre de Fase 4 ni la aceptación de proveedores externos. La continuación de los requisitos pendientes se organiza en PR #16; las decisiones comerciales y dependencias externas siguen explícitamente bloqueadas hasta su aprobación/evidencia.
 
+**Revisión documental del checkout 2026-12-25 (`b54c646`):** la evidencia histórica de CI anterior se conserva, pero no se declara ejecutada en este HEAD. El código actual contiene `payment_lifecycle_consumer.rs`, aunque `event_workers.rs` no lo declara ni lo arranca: el consumo runtime de eventos firmados de pagos/reconciliación **no está conectado**. Las pruebas descritas aquí que atraviesan esos servicios directamente no sustituyen la aceptación por el runtime. Tampoco existen `platform_billing_wompi`, `invoice_factus`, `notification_resend` ni `webhook_delivery`. La Fase 4 permanece parcial.
+
 ## 1. Regla de evidencia
 
 Un componente se considera implementado únicamente cuando el código, la migración, el contrato y una prueba ejecutable demuestran el comportamiento sobre el SHA exacto. La presencia de una interfaz, un cliente o un archivo de test no basta. Las dependencias de proveedor requieren además sandbox/cuenta habilitados y pruebas reales.

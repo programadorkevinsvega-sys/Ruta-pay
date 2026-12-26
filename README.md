@@ -5,24 +5,26 @@
 **Orquestador de pagos multi-pasarela en Rust.**
 Una sola API para Wompi, Bold y proveedores habilitados, con webhooks verificados, idempotencia y actualizaciones en tiempo real.
 
-![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
+![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-blue?logo=postgresql)
-![Redis](https://img.shields.io/badge/Redis-idempotencia-red?logo=redis)
+![Redis](https://img.shields.io/badge/Redis-ef%C3%ADmero%20TTL-red?logo=redis)
 ![NATS](https://img.shields.io/badge/NATS-JetStream-green)
 ![React](https://img.shields.io/badge/React-TypeScript-61dafb?logo=react)
 ![Estado](https://img.shields.io/badge/estado-en%20desarrollo-yellow)
 
 </div>
 
-> **Estado del código (revisado 2026-12-03):** hay código integrado para identidad, catálogo/entitlements, realtime y un slice parcial de pagos/billing de plataforma. El backend de pasarelas verifica callbacks Wompi y reconcilia transacciones, pero no ofrece todavía el flujo completo de cobro ni el almacén de credenciales por tenant. El frontend tenant implementa onboarding y realtime; pagos y configuración de pasarelas siguen pendientes. Esta revisión es del checkout `infra/reuse-shared-step-ca` (`4bc4a2a`), no una declaración de CI, despliegue o cierre de fase. Ver [PROJECT_STATUS.md](PROJECT_STATUS.md) y los roadmaps de cada componente.
+> **Estado del código (revisado 2026-12-25):** checkout `fix/staging-app-replica-postgres-read-only` (`b54c646`, alineado con `origin/main`). Hay código para identidad, catálogo/entitlements, realtime y un slice parcial de pagos/billing de plataforma. En plataforma, `payment_lifecycle_consumer.rs` existe pero no está registrado en el runtime, por lo que aún no consume eventos firmados de pagos de pasarela; los adapters propios (`platform_billing_wompi`, `invoice_factus`/integración fiscal, `notification_resend`) y `webhook_delivery` no existen. El backend de pasarelas verifica callbacks Wompi y reconcilia transacciones, pero no implementa cobro saliente ni almacén de credenciales por tenant. El frontend tenant implementa onboarding y realtime; pagos y configuración de pasarelas siguen pendientes. El frontend administrativo implementa sesión, búsqueda/estado de tenants y realtime, sin catálogo, facturación ni router. Esta revisión es documental y no declara CI, despliegue ni cierre de fase. Ver [PROJECT_STATUS.md](PROJECT_STATUS.md) y los roadmaps de cada componente.
 
 ## ¿Qué es Payvia?
 
 Payvia es una plataforma SaaS multi-tenant que ofrece a cada comercio una API unificada para crear intenciones de pago, conectar sus cuentas de pasarela, recibir estados normalizados y conocer el resultado sin consultar manualmente cada proveedor. Payvia administra también los tenants, planes, precios, límites, suscripciones y facturación que cobra por el uso de la plataforma.
 
-El producto se compone de dos aplicaciones backend independientes —plataforma y pasarelas— y dos frontends independientes —comercios y administración—. Cada backend es internamente un monolito modular Rust. Plataforma es la autoridad de negocio y autorización, y tiene adapters propios para cobrar sus tenants con Wompi, emitir facturas electrónicas con Factus y enviar correo con Resend. Pasarelas implementa los protocolos técnicos que los comercios usan para cobrar a sus compradores.
+El producto se compone de dos aplicaciones backend independientes —plataforma y pasarelas— y dos frontends independientes —comercios y administración—. Cada backend es internamente un monolito modular Rust. Plataforma es la autoridad de negocio y autorización. El diseño le asigna adapters propios para cobrar sus tenants con Wompi, emitir documentos electrónicos mediante el servicio fiscal externo y enviar correo con Resend; **esos adapters aún no existen en este checkout**. Pasarelas implementa, por ahora parcialmente, los protocolos técnicos que los comercios usan para cobrar a sus compradores.
 
 ## Características
+
+La lista siguiente describe el alcance del producto; el estado real de cada capacidad está resumido arriba y detallado en [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 - API de pago común con `payment_intents`, montos enteros en unidades menores, idempotencia y estados de negocio controlados.
 - Módulo independiente por proveedor, con credenciales cifradas, capacidades verificadas y webhooks entrantes validados según el protocolo oficial de cada pasarela.
@@ -31,7 +33,7 @@ El producto se compone de dos aplicaciones backend independientes —plataforma 
 - Webhooks salientes firmados, persistentes, con historial de intentos y reintentos programados.
 - Actualización de transacciones en tiempo real por WebSocket autenticado y recuperación mediante REST.
 - Gestión de tenants, planes, límites, suscripciones, facturación y auditoría desde la plataforma.
-- Recaudo de Payvia a sus tenants con un adapter Wompi propio, facturación electrónica mediante Factus y correo mediante Resend, separados de las credenciales y pagos de comercios.
+- Recaudo de Payvia a sus tenants con un adapter Wompi propio, facturación electrónica mediante servicio fiscal externo (referencia histórica Factus, ver ADR-0012) y correo mediante Resend, separados de las credenciales y pagos de comercios.
 - Separación de sesiones, permisos y experiencias entre usuarios de comercio y administradores de Payvia.
 
 Wompi y Bold son las primeras integraciones planeadas. Mercado Pago, Stripe, PayPal u otros proveedores solo se habilitan después de verificar su documentación, capacidades por país/cuenta y sandbox oficial.
@@ -44,9 +46,9 @@ flowchart LR
     Admin[Frontend de administración]
     BFF[BFF plataforma<br/>REST OpenAPI y WebSocket]
     Platform[Backend plataforma<br/>monolito modular Rust]
-    PlatformProviders[Adapters propios<br/>Wompi · Factus · Resend]
+    PlatformProviders[Adapters propios · objetivo]
     Gateway[Backend pasarelas<br/>monolito modular Rust]
-    Credentials[gateway_credentials<br/>secret manager externo]
+    Credentials[gateway_credentials<br/>objetivo, no implementado]
     Provider[Wompi / Bold / otros]
     PG[(PostgreSQL<br/>schemas por módulo)]
     NATS[NATS JetStream<br/>Outbox]
@@ -56,7 +58,7 @@ flowchart LR
     BFF --> Platform
     Platform -->|gRPC autenticado + concesión| Gateway
     Platform -->|HTTPS API/callback de cuenta Payvia| PlatformProviders
-    PlatformProviders -->|Wompi · Factus · Resend| Provider
+    PlatformProviders -->|Wompi · servicio fiscal · Resend| Provider
     Gateway -->|gRPC interno autenticado| Credentials
     Gateway -->|API y callbacks| Provider
     Platform --> PG
@@ -67,13 +69,13 @@ flowchart LR
     Platform --> Redis
 ```
 
-La plataforma posee tenants, autorización, payment intents, transacciones, cobros de Payvia, BFF y realtime. Su módulo `platform_billing_wompi` cobra las facturas de Payvia en la cuenta de Payvia; `invoice_factus` emite sus documentos electrónicos y `notification_resend` envía correos. Pasarelas posee únicamente los adapters para que los comercios cobren a sus compradores. Aunque ambos usen Wompi, son módulos separados, con cuentas, credenciales, callbacks y ownership distintos. Los módulos se comunican por gRPC síncrono o eventos durables JetStream/Outbox; no comparten código interno ni acceden a datos ajenos. Hay una base física PostgreSQL compartida, con schema, tablas y migraciones bajo ownership exclusivo de cada módulo. Redis se usa solo para estado efímero con TTL, nunca como autoridad financiera.
+La plataforma posee tenants, autorización, payment intents, transacciones, BFF y realtime. El diseño separa el recaudo de Payvia de los pagos de comercios: Wompi de plataforma (cuenta Payvia), integración fiscal externa y correo Resend serían módulos distintos de cualquier adapter de pasarelas. En este checkout no existen los módulos `platform_billing_wompi`, `invoice_factus` ni `notification_resend`; `platform_billing` solo contiene la base interna de consumo, facturas, ledger y collection attempts. Pasarelas posee únicamente los adapters para que los comercios cobren a sus compradores, también pendientes de completar. Aunque ambos usen Wompi, el diseño exige cuentas, credenciales, callbacks y ownership distintos. Los módulos se comunican por gRPC síncrono o eventos durables JetStream/Outbox; no comparten código interno ni acceden a datos ajenos. Hay una base física PostgreSQL compartida, con schema, tablas y migraciones bajo ownership exclusivo de cada módulo. Redis se usa solo para estado efímero con TTL, nunca como autoridad financiera.
 
 Los navegadores consumen exclusivamente el BFF de plataforma mediante REST/OpenAPI y WebSocket autenticado. Nunca llaman al backend de pasarelas, a un proveedor, a gRPC, PostgreSQL, Redis o NATS.
 
 ### Build y despliegues
 
-Los dos backends comparten el `Cargo.toml`/`Cargo.lock` raíz solo para resolver y compilar dependencias. Cada uno produce su binario/imagen, configuración, secretos y artefactos operativos propios y se despliega en su VM/VPS independiente. Los frontends también se construyen y despliegan por separado. La infraestructura común se separa entre [`compose.postgres.yaml`](compose.postgres.yaml), [`compose.redis.yaml`](compose.redis.yaml), [`compose.nats.yaml`](compose.nats.yaml) y [`compose.yaml`](compose.yaml) para la autenticación administrativa compartida y observabilidad; no ejecutan procesos de aplicaciones. El artefacto de plataforma vive en [`bacekend-plataform/deploy/`](bacekend-plataform/deploy/); los detalles y comandos de infraestructura están en [`infra/README.md`](infra/README.md).
+Los dos backends comparten el `Cargo.toml`/`Cargo.lock` raíz solo para resolver y compilar dependencias. Cada uno produce su binario/imagen, configuración, secretos y artefactos operativos propios y se despliega en su VM/VPS independiente. Los frontends también se construyen y despliegan por separado. La infraestructura compartida versionada en este checkout es únicamente [`infra/compose.yaml`](infra/compose.yaml), limitada a la pila de observabilidad; los archivos `compose.postgres.yaml`, `compose.redis.yaml` y `compose.nats.yaml` referenciados por guías operativas **no existen aquí**. No ejecutan procesos de aplicaciones. El artefacto de plataforma vive en [`bacekend-plataform/deploy/`](bacekend-plataform/deploy/); el estado real y las limitaciones de infraestructura están en [`infra/README.md`](infra/README.md).
 
 ## Comunicación segura entre backends
 
@@ -115,9 +117,7 @@ Rotación, revocación y cambios producen auditoría/eventos con referencias opa
 
 ## Requisitos e instalación
 
-El diseño requiere Rust/Cargo para los backends, Node.js y un gestor de paquetes para cada frontend, y PostgreSQL, Redis y NATS JetStream en los entornos que los necesiten. Las versiones mínimas, archivos de entorno y comandos de instalación aún no están fijados en manifests ejecutables.
-
-La implementación está en curso por fases y no hay una instalación integral del producto verificada. El backend de plataforma integra runtime, persistencia, identidad/tenants, catálogo, cuotas, entitlements, Outbox/JetStream y realtime dentro de los alcances documentados. Siguen pendientes billing, operaciones de pago, autorización cross-backend con grants firmados y otros dominios de sus roadmaps. El backend de pasarelas y ambos frontends conservan sus propios criterios de cierre. Consulta [PROJECT_STATUS.md](PROJECT_STATUS.md) y cada README/roadmap para conocer comandos y capacidades realmente disponibles. No despliegues artefactos de un componente para operar otro.
+El backend usa Rust edition 2024 con `Cargo.lock` raíz; ambos frontends usan Node.js `>=22.12.0` y tienen su `package-lock.json`. La infraestructura local completa no está materializada en este checkout: solo existe `infra/compose.yaml` para observabilidad. La implementación está en curso por fases y no hay una instalación integral del producto verificada. El backend de plataforma integra runtime, persistencia, identidad/tenants, catálogo, cuotas, entitlements, Outbox/JetStream, realtime y un slice parcial de pagos/billing. Siguen pendientes la integración runtime de eventos de pago, los adapters externos, los cobros salientes, la autorización cross-backend con grants firmados y otros dominios de sus roadmaps. El backend de pasarelas y ambos frontends conservan sus propios criterios de cierre. Consulta [PROJECT_STATUS.md](PROJECT_STATUS.md) y cada README/roadmap para conocer comandos y capacidades realmente disponibles. No despliegues artefactos de un componente para operar otro.
 
 ## Uso de la API
 
@@ -150,7 +150,7 @@ Los mensajes incluyen identificador de evento, cursor, versión y scope autoriza
 
 ## Webhooks hacia tu servidor
 
-Cuando una transacción alcanza un estado notificable, el worker de plataforma enviará un `POST` a la URL HTTPS que configuró el comercio. Cada evento tiene ID estable para que el receptor implemente idempotencia. Las entregas se almacenan y cada intento se registra; los reintentos planeados usan backoff (por ejemplo, 2, 5, 15 y 60 minutos), con jitter y límites definidos por la política final.
+Cuando exista el módulo `webhook_delivery` (hoy no implementado), el worker de plataforma enviará un `POST` a la URL HTTPS que configuró el comercio. Cada evento tiene ID estable para que el receptor implemente idempotencia. Las entregas se almacenarán y cada intento se registrará; los reintentos planeados usan backoff (por ejemplo, 2, 5, 15 y 60 minutos), con jitter y límites definidos por la política final.
 
 Headers objetivo:
 
@@ -238,11 +238,13 @@ La firma de llamadas/notificaciones de Binance Pay no se debe confundir con la f
 
 ## Seguridad
 
-- Aislamiento tenant aplicado y validado en backend; un ID conocido no da acceso a un recurso.
+Estándar exigido por el diseño; el estado de implementación varía por componente según [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+- Aislamiento tenant aplicado y validado en los módulos implementados; un ID conocido no da acceso a un recurso.
 - API Keys y credenciales se muestran solo según su política de una sola visualización y nunca se registran en logs.
-- El backend rechaza operaciones sin autorización vigente; pasarelas verifica la concesión firmada antes de contactar al proveedor.
-- Webhooks entrantes se verifican con el método oficial propio de cada pasarela, anti-replay e idempotencia.
-- Webhooks salientes usan HTTPS, timeouts, política anti-SSRF y secretos por endpoint; no siguen redirects inseguros.
+- La autorización cross-backend con concesiones firmadas es un requisito pendiente de Fase 5; hoy no debe asumirse que pasarelas valide una concesión antes de contactar al proveedor.
+- El webhook Wompi implementado verifica el checksum oficial; el diseño exige anti-replay e idempotencia para cada adapter y protocolo oficial para Bold u otros proveedores aún no implementados.
+- Los webhooks salientes firmados, con timeouts y protección anti-SSRF, pertenecen al módulo `webhook_delivery` aún no implementado.
 - No se almacenan PAN/CVV. Los logs, trazas y errores omiten secretos, tokens, cookies, URLs firmadas y payloads sensibles.
 - Errores del cliente usan un envelope seguro; nunca exponen SQL ni stack traces.
 

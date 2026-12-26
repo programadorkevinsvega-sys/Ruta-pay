@@ -3,7 +3,7 @@
 # Ruta-pay
 
 **Orquestador de pagos multi-pasarela en Rust.**
-Backend de plataforma: tenants, planes, facturación, autorización y reglas de negocio de pagos. Incluye adapters propios para recaudar de tenants con Wompi, emitir documentos electrónicos con Factus y enviar correo con Resend.
+Backend de plataforma: tenants, planes, facturación, autorización y reglas de negocio de pagos. El diseño prevé adapters propios para recaudar de tenants con Wompi, integrar facturación electrónica externa y enviar correo con Resend; **esos adapters aún no están implementados**.
 
 ![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-blue?logo=postgresql)
@@ -16,9 +16,9 @@ Backend de plataforma: tenants, planes, facturación, autorización y reglas de 
 
 ## Backend de Plataforma Payvia
 
-## Estado del checkout — 2026-12-03
+## Estado del checkout — 2026-12-25
 
-El checkout revisado (`infra/reuse-shared-step-ca`, HEAD `4bc4a2a`) contiene identidad/tenants/realtime, catálogo/entitlements y un slice parcial de pagos y billing: Payment Intents, lifecycle, callbacks/reconciliación Wompi y consumo durable de uso facturable. Fase 4 no está cerrada; sus pendientes incluyen el ciclo completo de suscripciones y cobros, adapters salientes y aceptación externa. Esta nota describe código presente, no afirma que las pruebas se hayan ejecutado en este HEAD ni que la rama esté fusionada. Consulta [PROJECT_STATUS.md](../PROJECT_STATUS.md) y el [roadmap](ROADMAP.md) para los límites y evidencias.
+El checkout revisado (`fix/staging-app-replica-postgres-read-only`, HEAD `b54c646`, alineado con `origin/main`) contiene identidad/tenants/realtime, catálogo/entitlements y un slice parcial de pagos/billing: Payment Intents/attempts/transactions, lifecycle, verificación de callbacks Wompi, aplicación de reconciliación en servicios y worker durable activo de uso facturable. **`payment_lifecycle_consumer.rs` existe pero no está declarado en `event_workers.rs` ni arrancado**, por lo que el runtime de plataforma no consume todavía eventos firmados de pagos/reconciliación de pasarela; las pruebas actuales del flujo llaman servicios directamente. Tampoco existen los módulos `platform_billing_wompi`, `invoice_factus` ni `notification_resend`, ni `webhook_delivery`. Fase 4 no está cerrada. Esta nota describe código presente, no afirma que las pruebas se hayan ejecutado en este HEAD ni que la rama esté fusionada. Consulta [PROJECT_STATUS.md](../PROJECT_STATUS.md) y el [roadmap](ROADMAP.md) para los límites y evidencias.
 
 ## Propósito
 
@@ -31,58 +31,60 @@ También es la autoridad de autorización para operaciones del backend de pasare
 - Registro, verificación, activación, suspensión y cierre de tenants.
 - Identidad, sesiones, membresías, roles y permisos de comercios y operadores de plataforma.
 - Planes, precios versionados, periodos, límites, cuotas, uso medible y cambios efectivos.
-- Suscripciones, invoices, cobro de tarifas de Payvia, estado de cuenta, mora y auditoría.
-- Recaudo de facturas/suscripciones de Payvia mediante el adapter de plataforma `platform_billing_wompi`.
-- Facturación electrónica de Payvia mediante Factus y correo operativo/transaccional mediante Resend.
+- Suscripciones, invoices, cobro de tarifas de Payvia, estado de cuenta, mora y auditoría (implementación parcial en `platform_billing`).
+- En el diseño, recaudo de facturas/suscripciones de Payvia mediante el adapter `platform_billing_wompi` (pendiente; el módulo no existe en el checkout).
+- En el diseño, facturación electrónica mediante un servicio fiscal externo (ADR-0012; no es un adapter interno implementado) y correo operativo/transaccional mediante Resend (pendiente; `notification_resend` no existe).
 - API Keys de tenant: creación, hash, entorno, scopes, revocación y exposición del secreto una sola vez.
-- API pública y reglas de negocio de payment intents, transacciones, idempotencia, fees de plataforma y transiciones de estado.
-- Decisiones de autorización para operaciones de pasarela, incluida la aplicación de plan, límites y cuotas.
+- API pública y reglas de negocio de payment intents, transacciones, idempotencia, fees de plataforma y transiciones de estado (slice parcial; sin operación saliente completa).
+- Decisiones de autorización para operaciones de pasarela, incluida la aplicación de plan, límites y cuotas (diseño de Fase 5; los grants firmados y el enforcement cross-backend no están implementados).
 - BFF REST/OpenAPI para los frontends independientes de tenant y administración de plataforma.
-- Recepción idempotente de eventos durables normalizados de pasarela, aplicación de reglas de cuenta, auditoría y publicación de cambios visibles.
-- Entrega durable de webhooks salientes a comercios, con payload de negocio versionado, firma, reintentos y auditoría.
-- APIs REST de recuperación autorizada, cursores y snapshots para realtime.
+- Recepción idempotente de eventos durables normalizados de pasarela, aplicación de reglas de cuenta, auditoría y publicación de cambios visibles (persistencia/inbox y servicios existen; falta registrar el consumer runtime).
+- Entrega durable de webhooks salientes a comercios, con payload de negocio versionado, firma, reintentos y auditoría (módulo `webhook_delivery` pendiente).
+- APIs REST de recuperación autorizada, cursores y snapshots para realtime (implementadas para los dominios integrados).
 
 ## Características del backend
 
-- Fuente de verdad de tenants, identidad, permisos, API Keys, planes, precios, cuotas, suscripciones y facturación de Payvia.
-- API pública versionada para payment intents y consultas de transacciones.
-- Autorización por tenant, entorno, cuenta, operación, monto, plan y límites antes de contactar una pasarela.
-- BFF REST/OpenAPI y WebSocket para los dos frontends, con identidad y permisos separados para comercio y administración.
-- Eventos de dominio durables mediante Outbox/NATS JetStream y entrega de webhooks salientes con firma, reintentos y auditoría.
-- Integraciones de proveedores reemplazables mediante contratos neutrales al proveedor y registro en el composition root.
+La siguiente lista combina capacidades implementadas y objetivos del roadmap; el estado puntual está en la sección de checkout y en [PROJECT_STATUS.md](../PROJECT_STATUS.md).
 
-## Arquitectura y flujo de pago
+- Fuente de verdad de tenants, identidad, permisos, API Keys, planes, precios, cuotas, suscripciones y facturación de Payvia (implementación parcial).
+- API pública versionada para payment intents y consultas de transacciones (slice parcial).
+- Autorización por tenant, entorno, cuenta, operación, monto, plan y límites antes de contactar una pasarela (diseño; enforcement pendiente).
+- BFF REST/OpenAPI y WebSocket para los dos frontends, con identidad y permisos separados para comercio y administración (implementado para los dominios integrados).
+- Eventos de dominio durables mediante Outbox/NATS JetStream y entrega de webhooks salientes con firma, reintentos y auditoría (Outbox/relays implementados; entrega saliente pendiente).
+- Integraciones de proveedores reemplazables mediante contratos neutrales al proveedor y registro en el composition root (diseño; adapters pendientes).
+
+## Arquitectura y flujo de pago (objetivo; parcialmente implementado)
 
 1. El BFF recibe el request del comercio, valida autenticación/contexto y llama por gRPC al módulo propietario.
-2. El módulo `payments` valida API Key, idempotencia, tenant, moneda, monto, plan y permiso, y persiste la intención con su Outbox cuando corresponda.
-3. Plataforma crea una concesión breve, firmada y ligada al comando y llama por gRPC autenticado al backend de pasarelas.
-4. Pasarelas opera el protocolo del proveedor y publica el resultado verificado mediante evento durable.
-5. Plataforma valida asociación, duplicado y transición de negocio, actualiza PostgreSQL y emite el evento para realtime y webhook delivery.
+2. El módulo `payments` valida API Key, idempotencia, tenant, moneda, monto, plan y permiso, y persiste la intención con su Outbox cuando corresponda. La creación/consulta del intent existe; la secuencia completa de pago no.
+3. Plataforma crea una concesión breve, firmada y ligada al comando y llama por gRPC autenticado al backend de pasarelas (Fase 5 pendiente).
+4. Pasarelas opera el protocolo del proveedor y publica el resultado verificado mediante evento durable (solo existe el slice Wompi de callback/reconciliación; falta operación saliente).
+5. Plataforma valida asociación, duplicado y transición de negocio, actualiza PostgreSQL y emite el evento para realtime y webhook delivery (la lógica de servicio existe; el consumer de eventos de pago no está registrado en runtime y `webhook_delivery` no existe).
 
 Los módulos de plataforma son crates con ownership propio. El BFF no contiene negocio ni accede directamente a PostgreSQL, Redis o NATS. La base PostgreSQL física es compartida por decisión del proyecto, pero cada módulo controla únicamente su schema, tablas y migraciones.
 
 ### Integraciones propias de plataforma
 
-`platform_billing_wompi` cobra a tenants usando la cuenta y credenciales de Payvia. Es distinto de `gateway_wompi` en `bacekend-pasarela`, que procesa los pagos de compradores de comercios. Los callbacks de Payvia llegan a su integración de plataforma y se verifican con el protocolo oficial vigente; no se comparten cuentas, credenciales ni ownership.
+El diseño asigna `platform_billing_wompi` al recaudo de tenants usando la cuenta y credenciales de Payvia. Es distinto de `gateway_wompi` en `bacekend-pasarela`, que procesa los pagos de compradores de comercios. Los callbacks de Payvia llegarían a su integración de plataforma y se verificarían con el protocolo oficial vigente; no se comparten cuentas, credenciales ni ownership. **En el checkout actual no existe el módulo `platform_billing_wompi`.**
 
-`invoice_factus` integra la emisión/consulta de facturas electrónicas de Payvia; `platform_billing` sigue siendo dueño de la obligación financiera, invoice y ledger. `notification_resend` entrega correos originados por el dominio `notifications`. Los dominios invocan contratos neutrales al proveedor; cada adapter queda registrado en el composition root, por lo que añadir o retirar un proveedor no requiere reescribir la lógica de dominio. Al desactivar un adapter se conservan invoices, ledger, auditoría y referencias externas.
+La emisión fiscal de Payvia se delega a un servicio/proyecto independiente según [ADR-0012](docs/adr/ADR-0012-separacion-billing-interno-integracion-fiscal.md); `platform_billing` conserva la obligación financiera, invoice interna y ledger. **No existe `invoice_factus` ni integración fiscal runtime.** El `notification_resend` para correos originados por `notifications` también está pendiente. Los dominios deberán invocar contratos neutrales al proveedor y registrar adapters en el composition root, de modo que añadir o retirar uno no reescriba la lógica de dominio. Al desactivar un adapter se conservarán invoices, ledger, auditoría y referencias externas.
 
-Las API keys, secretos OAuth y credenciales de estos proveedores se suministran mediante configuración protegida del despliegue, fuera del repositorio, PostgreSQL, eventos y logs. Los contratos y capacidades concretos aún no están implementados; deben verificarse contra los entornos oficiales al desarrollar cada adapter. Referencias: [Wompi — ambientes y llaves](https://docs.wompi.co/docs/colombia/ambientes-y-llaves/), [Factus API](https://developers.factus.com.co/), [Resend — enviar correo](https://resend.com/docs/api-reference/emails/send-email).
+Las API keys, secretos OAuth y credenciales de estos proveedores se suministrarán mediante configuración protegida del despliegue, fuera del repositorio, PostgreSQL, eventos y logs. Los contratos y capacidades concretos deben verificarse contra los entornos oficiales al implementar cada integración. Referencias: [Wompi — ambientes y llaves](https://docs.wompi.co/docs/colombia/ambientes-y-llaves/) y [Resend — enviar correo](https://resend.com/docs/api-reference/emails/send-email).
 
 
 ## Consumo durable de uso facturable
 
 El worker `platform_runtime` consume `billing.usage.recorded` desde un durable pull consumer de JetStream. La recepción registra primero la identidad del evento y el hash SHA-256 de su envelope en Inbox; no copia el payload completo a logs. La escritura en `usage_events` y el cambio de Inbox a `processed` se confirman en una única transacción PostgreSQL con contexto RLS del tenant. Si la transacción falla, ambos cambios revierten y JetStream recibe un NAK para reintento. La clave de origen y la restricción única del Inbox hacen seguros los duplicados y las entregas concurrentes entre réplicas.
 
-La concurrencia local se limita con `PLATFORM_BILLING_USAGE_MAX_IN_FLIGHT` (valor predeterminado: `16`, rango aceptado: `1..=64`). El límite de tareas pendientes evita seguir drenando el stream cuando PostgreSQL está bajo presión. El durable billing consumer limita los ACK pendientes a 64, usa ACK explícito, espera de ACK de 120 segundos y entregas ilimitadas para que un fallo transitorio no deje el evento agotado tras un número fijo de intentos. Los fallos transitorios se reprograman con NAK de cinco segundos; los eventos inválidos o con conflicto de integridad se registran como rechazados y se terminan explícitamente. Un reinicio conserva los mensajes sin ACK en JetStream y permite su redelivery.
+La concurrencia y el tamaño de lote se controlan en proceso, no mediante variables adicionales de concurrencia. `PLATFORM_BILLING_USAGE_BATCH_SIZE` configura el lote (predeterminado `128`, rango válido `1..=512`; un valor inválido registra un warning y usa `128`). Cada fetch limita también a 8 MiB y 500 ms de espera. El número de lotes en vuelo se calcula dinámicamente como `min(4, max(1, 512 / batch_limit))` y se reduce cuando el pool PostgreSQL no tiene conexiones idle o cuando la cuota de CPU/memoria del cgroup supera los umbrales configurados. El consumer JetStream es durable y pull, con `DeliverPolicy::All`, ACK explícito, `ack_wait` de 120 segundos, `max_ack_pending` de 512 y `max_deliver` ilimitado (`-1`). Los fallos transitorios usan NAK de cinco segundos; los eventos inválidos o con conflicto de integridad se terminan explícitamente y existe procesamiento unitario de fallback por tenant. Un reinicio conserva los mensajes sin ACK y permite su redelivery.
 
-La telemetría usa logs estructurados con `event_id` y `correlation_id` para correlacionar cada etapa, sin registrar el envelope, cantidades, identificadores de tenant, credenciales ni contenido de error de PostgreSQL. Las métricas son de cardinalidad acotada: `platform_billing_usage_events_total` (etiqueta `outcome`), `platform_billing_usage_processing_seconds` y `platform_billing_usage_task_failures_total`. Los IDs de evento no se usan como etiquetas métricas para evitar cardinalidad no acotada. Las pruebas de aceptación de Fase 4 verifican persistencia atómica, concurrencia de entregas duplicadas y recuperación tras rollback con PostgreSQL real; la integración de publicación/replay se verifica contra JetStream real en CI.
+La telemetría usa logs estructurados con `event_id` y `correlation_id` por etapa, sin registrar el envelope, cantidades, identificadores de tenant ni credenciales. Las métricas reales de cardinalidad acotada incluyen `platform_billing_usage_events_total{outcome}`, `platform_billing_usage_batches_total`, `platform_billing_usage_batch_size`, `platform_billing_usage_adaptive_batch_limit`, `platform_billing_usage_batches_in_flight`, `platform_billing_usage_batch_processing_seconds`, `platform_billing_usage_queue_wait_seconds`, `platform_billing_usage_ack_seconds`, `platform_billing_usage_fetch_wait_seconds`, `platform_billing_usage_tenant_groups_per_fetch`, contadores de fallos de fetch/stream/ACK/tareas y `platform_billing_usage_backpressure_pauses_total` o `platform_billing_usage_resource_pressure_total`. Los IDs de evento no se usan como etiquetas métricas. Las pruebas de aceptación de Fase 4 registradas en el roadmap verifican persistencia atómica, concurrencia de entregas duplicadas y recuperación tras rollback con PostgreSQL real; no hay evidencia en este checkout de que esas suites se hayan ejecutado en el HEAD actual.
 
 ## Stack y requisitos
 
 Stack objetivo: Rust/Tokio, Axum, `tonic`/`prost`, SQLx, PostgreSQL 15+, Redis con TTL, NATS JetStream/Outbox, OpenTelemetry, Sentry, React/TypeScript para los clientes. Las primitivas comunes de correlación e instrumentación viven en [`crates/observability`](../crates/observability/). Para ejecutar una instalación local completa se necesitarán toolchains fijados, servicios de desarrollo, secretos de aplicación y, al probar pagos, credenciales oficiales sandbox.
 
-El workspace Cargo compartido está definido en el `Cargo.toml` de la raíz; no hay workspaces anidados. Esto comparte resolución de dependencias y compilación, no despliegues: `bacekend-plataform` y `bacekend-pasarela` producen aplicaciones/imágenes separadas y se ejecutan en VM/VPS independientes. Los frontends tenant y administración también se publican de forma separada. La imagen de plataforma y su operación viven en [`deploy/`](deploy/); la infraestructura compartida local está descrita en [`infra/README.md`](../infra/README.md). Consulta el [`ROADMAP.md`](ROADMAP.md) para conocer el estado de implementación y los contratos que ya están disponibles.
+El workspace Cargo compartido está definido en el `Cargo.toml` de la raíz (edition 2024); no hay workspaces anidados. Esto comparte resolución de dependencias y compilación, no despliegues: `bacekend-plataform` y `bacekend-pasarela` producen aplicaciones/imágenes separadas y se ejecutan en VM/VPS independientes. Los frontends tenant y administración también se publican de forma separada. Los artefactos versionados de plataforma están en [`deploy/`](deploy/) (guía, `Dockerfile` y unidades systemd). La infraestructura compartida local se describe en [`infra/README.md`](../infra/README.md), donde se detalla que solo `infra/compose.yaml` de observabilidad está materializado. Consulta el [`ROADMAP.md`](ROADMAP.md) para conocer el estado de implementación y los contratos disponibles.
 
 ## Uso de la API pública (contrato objetivo)
 
@@ -106,13 +108,13 @@ El backend valida API Key, tenant, ambiente, moneda/capacidad, monto, permiso, p
 
 ## Escuchar el estado en tiempo real
 
-Los clientes obtienen un WebSocket autenticado a través del BFF de plataforma. La identidad, audiencia, tenant y acceso a la transacción se verifican en servidor. El contrato de conexión y suscripción se publicará junto con OpenAPI; no se documenta aquí una ruta todavía inexistente.
+Los clientes obtienen un WebSocket autenticado a través del BFF de plataforma en `/v1/realtime/stream` y recuperan eventos por REST en `/v1/realtime/events`, ambos con `audience=tenant|platform` y cursor. La identidad, audiencia, tenant y acceso se verifican en servidor con la sesión correspondiente. El contrato está implementado para los dominios integrados (identidad, tenants, catálogo/cuotas); la consulta de transacciones de pago por realtime aún no está disponible.
 
 Los eventos llevan ID estable, cursor, versión de agregado y scope. El frontend deduplica y detecta huecos, reconecta y recupera estado mediante REST autorizado. PostgreSQL conserva la fuente durable, JetStream permite replay y Redis se limita a fan-out efímero entre réplicas.
 
-## Webhooks hacia el servidor del comercio
+## Webhooks hacia el servidor del comercio (diseño; no implementado)
 
-El módulo `webhook_delivery` de plataforma crea entregas durables cuando existe un evento notificable. El worker manda POST a la URL HTTPS configurada por el comercio, registra cada intento y programa reintentos con backoff (política inicial prevista: 2, 5, 15 y 60 minutos, con jitter y límites sujetos al contrato final).
+El módulo `webhook_delivery` no existe en este checkout. En el diseño, creará entregas durables cuando exista un evento notificable; el worker mandará POST a la URL HTTPS configurada por el comercio, registrará cada intento y programará reintentos con backoff (política inicial prevista: 2, 5, 15 y 60 minutos, con jitter y límites sujetos al contrato final).
 
 | Header | Valor/propósito |
 |---|---|
@@ -183,7 +185,7 @@ La aplicación de plataforma se ejecuta localmente con `cargo run -p bacekend-pl
 
 ## Fuera de responsabilidad
 
-Para pagos iniciados por los compradores de comercios, este backend no implementa los SDKs, firma de solicitudes de proveedor, verificación de callbacks entrantes ni mapeos particulares: esos adapters pertenecen a [`bacekend-pasarela`](../bacekend-pasarela/README.md). Las integraciones de cuenta Payvia para cobrar el SaaS, Factus y Resend pertenecen a los adapters propios de plataforma descritos arriba.
+Para pagos iniciados por los compradores de comercios, este backend no implementa los SDKs, firma de solicitudes de proveedor, verificación de callbacks entrantes ni mapeos particulares: esos adapters pertenecen a [`bacekend-pasarela`](../bacekend-pasarela/README.md). Las integraciones de cuenta Payvia para cobrar el SaaS, el servicio fiscal externo (referencia histórica Factus, ver ADR-0012) y Resend pertenecen a los adapters propios de plataforma descritos arriba.
 
 ## Arquitectura
 
@@ -193,9 +195,9 @@ La autorización del servicio de pasarelas se realiza mediante gRPC interno aute
 
 **Flujo objetivo, todavía no implementado:** para registrar/rotar credenciales tenant, el usuario las enviará al BFF de plataforma; plataforma comprobará el permiso y las reenviará por gRPC/mTLS al módulo `gateway_credentials` de pasarelas. Ese módulo guardará el ciphertext en PostgreSQL y usará KMS/Secrets Manager para proteger la clave maestra, no para guardar las credenciales de cada tenant. El adapter autorizado recibirá el secreto solo en memoria; el navegador no podrá volver a leerlo.
 
-**Desfase del checkout:** actualmente el proceso de pasarelas carga `wompi_accounts` desde `GATEWAY_WOMPI_ACCOUNTS_JSON`, una configuración protegida fuera de AWS y Git; sus registros contienen `tenant_id`, `event_secret` y `private_key`. Este bootstrap estático no es el flujo del panel ni el almacenamiento final. `GATEWAY_APP_SECRET_ID` se reserva para claves operativas de servicio; el flujo tenant `gateway_credentials` todavía no está implementado. Las credenciales de Wompi que Payvia usa para facturar sus propios tenants pertenecen a `platform_billing_wompi` y son otra cuenta/ownership.
+**Desfase del checkout:** actualmente el proceso de pasarelas carga `wompi_accounts` desde `GATEWAY_WOMPI_ACCOUNTS_JSON`, una configuración protegida fuera de AWS y Git; sus registros contienen `tenant_id`, `event_secret` y `private_key`. Este bootstrap estático no es el flujo del panel ni el almacenamiento final. `GATEWAY_APP_SECRET_ID` se reserva para claves operativas de servicio; el flujo tenant `gateway_credentials` todavía no está implementado. Las credenciales de Wompi que Payvia usaría para facturar sus propios tenants pertenecerían al adapter `platform_billing_wompi` (no implementado) y serían otra cuenta/ownership.
 
-El backend de pasarelas no recibe autoridad permanente ni puede modificar planes, cuotas o estados de suscripción. El cobro que Payvia realiza a sus tenants pertenece a `platform_billing_wompi` y no pasa por el backend de pasarelas. Las credenciales de Payvia se separan de las credenciales tenant.
+El backend de pasarelas no recibe autoridad permanente ni puede modificar planes, cuotas o estados de suscripción. El cobro que Payvia realizará a sus tenants pertenece al diseño de `platform_billing_wompi` y no pasa por el backend de pasarelas. Las credenciales de Payvia se separarán de las credenciales tenant.
 
 En cada cruce plataforma↔pasarelas se validan autenticación mutua, certificado y rotación, autorización por servicio/método/scope, claims ligados al request, versión/tipos/tamaño/rangos, deadline, rate limit, idempotencia y contexto de trazabilidad. Requests con caller/certificado no permitido, replay o grant alterado se rechazan cerradamente. Timeouts/reintentos son acotados y no repiten operaciones financieras inciertas sin reconciliación. gRPC da resultado síncrono aunque un comando persista; Outbox/JetStream se reserva para cambios durables y no lleva secretos. Ambos servicios registran eventos de diagnóstico correlacionados con redacción.
 
@@ -217,7 +219,7 @@ Toda operación administrativa y decisión de autorización es auditable. Se apl
 
 ## Estado del proyecto
 
-El estado por componente, el checkout revisado y sus límites se mantienen en [`PROJECT_STATUS.md`](../PROJECT_STATUS.md) y [`ROADMAP.md`](ROADMAP.md). Fase 2 está integrada; catálogo/entitlements y varios recorridos de Fase 4 tienen implementación y pruebas, pero eso no cierra automáticamente su aceptación formal ni los requisitos de fases posteriores. El frontend tenant todavía no ofrece pagos ni configuración de credenciales.
+El estado por componente, el checkout revisado y sus límites se mantienen en [`PROJECT_STATUS.md`](../PROJECT_STATUS.md) y [`ROADMAP.md`](ROADMAP.md). Fase 2 está integrada; catálogo/entitlements y varios recorridos de Fase 4 tienen implementación y pruebas, pero eso no cierra automáticamente su aceptación formal ni los requisitos de fases posteriores. El consumidor de eventos de pago/reconciliación no está registrado en el runtime actual. El frontend tenant todavía no ofrece pagos ni configuración de credenciales.
 
 ## Roadmap y reglas
 
